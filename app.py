@@ -1,21 +1,24 @@
 """
 SPHERE: Stakeholder Prioritization and Holistic Environmental Requirements Engine
-Streamlit Dashboard & Interactive Civil Requirements Analyzer
+Upload-First Streamlit Workflow -> Structured Civil Requirements Dashboard
 """
 
 from __future__ import annotations
 
 import gzip
+import io
 import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
 import altair as alt
 import pandas as pd
 import streamlit as st
+from pypdf import PdfReader
 
 from sphere_lite.final_arbiter import FinalPriorityArbiter
 from sphere_lite.json_parser import JSONPreprocessor
@@ -38,12 +41,6 @@ DOMAIN_COLORS = {
     "Public Health": "#F59E0B",
     "Transportation & Mobility": "#8B5CF6",
     "Sustainability": "#059669",
-}
-
-PRIO_COLORS = {
-    "HIGH": "#DC2626",
-    "MEDIUM": "#D97706",
-    "LOW": "#475569",
 }
 
 SAMPLE_CONSULTATIONS = {
@@ -69,9 +66,8 @@ SAMPLE_CONSULTATIONS = {
     ),
 }
 
-
 st.set_page_config(
-    page_title="SPHERE | Civil Requirements Analytics",
+    page_title="SPHERE | Civil Requirements Engine",
     page_icon="🌍",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -80,7 +76,16 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-        .block-container { padding-top: 1.4rem; padding-bottom: 2rem; }
+        .block-container { padding-top: 1.5rem; padding-bottom: 2.2rem; }
+        .hero-box {
+            background: linear-gradient(135deg, #F8FAFC 0%, #EFF6FF 55%, #ECFDF5 100%);
+            border: 1px solid #E2E8F0;
+            border-radius: 16px;
+            padding: 1.6rem 2rem;
+            margin-bottom: 1.2rem;
+        }
+        .hero-title { font-size: 2.1rem; font-weight: 800; color: #0F172A; margin-bottom: 0.35rem; }
+        .hero-sub { font-size: 1.02rem; color: #475569; margin-bottom: 0; }
         .kpi-card {
             background: #FFFFFF;
             border: 1px solid #E2E8F0;
@@ -89,7 +94,7 @@ st.markdown(
             box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
         }
         .kpi-label { font-size: 0.78rem; color: #64748B; text-transform: uppercase; letter-spacing: 0.04em; }
-        .kpi-value { font-size: 1.6rem; font-weight: 700; color: #0F172A; margin: 0.15rem 0; }
+        .kpi-value { font-size: 1.55rem; font-weight: 700; color: #0F172A; margin: 0.15rem 0; }
         .kpi-sub { font-size: 0.78rem; color: #475569; }
         .badge {
             display: inline-block;
@@ -116,9 +121,9 @@ def local_neural_available() -> tuple[bool, bool]:
     )
 
 
-@st.cache_data(show_spinner="Loading SPHERE processed corpus (10,691 clusters)...")
+@st.cache_data(show_spinner="Loading SPHERE EU consultation dataset (10,691 clusters)...")
 def load_corpus() -> tuple[dict[str, Any], pd.DataFrame, pd.DataFrame]:
-    """Load precomputed 10,691-cluster / 33,613-requirement dataset."""
+    """Load precomputed 10,691-cluster / 33,613-requirement corpus."""
     if COMPRESSED_DATA_PATH.exists():
         with gzip.open(COMPRESSED_DATA_PATH, "rt", encoding="utf-8") as f:
             payload = json.load(f)
@@ -178,9 +183,7 @@ def load_corpus() -> tuple[dict[str, Any], pd.DataFrame, pd.DataFrame]:
                 }
             )
 
-    df_clusters = pd.DataFrame(cluster_rows)
-    df_reqs = pd.DataFrame(req_rows)
-    return payload.get("metadata", {}), df_clusters, df_reqs
+    return payload.get("metadata", {}), pd.DataFrame(cluster_rows), pd.DataFrame(req_rows)
 
 
 @st.cache_resource(show_spinner=False)
@@ -196,29 +199,33 @@ def get_rule_pipeline():
 
 @st.cache_resource(show_spinner="Loading local DistilBERT & spaCy NER models...")
 def load_local_neural_models():
-    """Load local neural checkpoints when running on a workstation/server with saved weights."""
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     if str(MODEL_DIR) not in sys.path:
         sys.path.insert(0, str(MODEL_DIR))
     from ner_model.inference_ner import NERExtractor
     from requirement_classifier.inference import RequirementClassifier
 
-    cls_model = RequirementClassifier(model_dir=str(CLS_WEIGHTS_DIR))
-    ner_model = NERExtractor(model_dir=str(NER_WEIGHTS_DIR))
-    return cls_model, ner_model
+    return (
+        RequirementClassifier(model_dir=str(CLS_WEIGHTS_DIR)),
+        NERExtractor(model_dir=str(NER_WEIGHTS_DIR)),
+    )
 
 
 def extract_text_from_upload(uploaded_file) -> tuple[str, str]:
-    """Extract normalized text from uploaded .txt, .csv, or .json consultation files."""
+    """Extract normalized text from uploaded .csv, .pdf, .txt, or .json files."""
     name = uploaded_file.name.lower()
     raw_bytes = uploaded_file.getvalue()
 
     if name.endswith(".txt"):
-        return raw_bytes.decode("utf-8", errors="ignore"), "TXT"
+        return raw_bytes.decode("utf-8", errors="ignore"), "TXT document"
+
+    if name.endswith(".pdf"):
+        reader = PdfReader(io.BytesIO(raw_bytes))
+        pages_text = [(page.extract_text() or "").strip() for page in reader.pages]
+        joined = "\n".join(t for t in pages_text if t)
+        return joined, f"PDF ({len(reader.pages)} page(s))"
 
     if name.endswith(".csv"):
-        import io
-
         df_up = pd.read_csv(io.BytesIO(raw_bytes))
         preferred_cols = [
             "Requirement_Text",
@@ -248,7 +255,6 @@ def extract_text_from_upload(uploaded_file) -> tuple[str, str]:
         parsed = json.loads(raw_bytes.decode("utf-8", errors="ignore"))
         text_out = preprocessor.parse_to_text(parsed)
         if not text_out.strip():
-            # Fallback recursive extraction for nested dicts under keys like "comments" or custom schemas
             collected: list[str] = []
             preferred_json_keys = {
                 "sentence", "requirement_text", "text", "description", "summary",
@@ -275,15 +281,18 @@ def extract_text_from_upload(uploaded_file) -> tuple[str, str]:
                 for t in (preprocessor._clean_text(c) for c in collected)
                 if t
             )
-        return text_out, "JSON"
+        return text_out, "JSON payload"
 
     return raw_bytes.decode("utf-8", errors="ignore"), "Text"
 
 
 def analyze_custom_text(
-    raw_text: str, conf_threshold: float = 0.50, use_local_neural: bool = False
+    raw_text: str,
+    source_name: str = "Direct Text Input",
+    conf_threshold: float = 0.50,
+    use_local_neural: bool = False,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
-    """Run SPHERE sentence splitting, structuring, and 3-tier prioritization on custom text."""
+    """Run SPHERE sentence splitting, structuring, and 3-tier prioritization."""
     preprocessor, structurer, prioritizer, corrector, arbiter = get_rule_pipeline()
 
     cleaned = preprocessor._clean_text(raw_text.strip())
@@ -291,9 +300,8 @@ def analyze_custom_text(
         cleaned += "."
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", cleaned) if len(s.strip()) > 3]
     if not sentences:
-        return pd.DataFrame(), {"metadata": {"total_sentences": 0}, "requirements": []}
+        return pd.DataFrame(), {"metadata": {"source": source_name, "total_requirements": 0}, "requirements": []}
 
-    # Optional neural screening + NER when local weights exist and user requests them
     cls_labels = ["Rule-Mode"] * len(sentences)
     cls_scores: list[float | None] = [None] * len(sentences)
     grouped_entities: list[dict[str, list[str]]] = [
@@ -326,7 +334,6 @@ def analyze_custom_text(
         req = structurer.structure(req)
         reqs.append(req)
 
-    # Phase 6: Tier 1 -> Tier 2 -> Tier 3
     reqs = prioritizer.prioritize_all(reqs)
     reqs = corrector.correct_all(reqs)
     reqs = arbiter.arbitrate_all(reqs)
@@ -338,29 +345,29 @@ def analyze_custom_text(
         tier2 = "; ".join(r.get("semantic_correction", {}).get("reason", []))
         tier3 = "; ".join(r.get("final_arbitration", {}).get("reason", []))
         ents = r.get("grouped", {})
-        ent_summary = ", ".join(
-            f"{k}: {v}" for k, v in ents.items() if v
-        ) or "—"
+        ent_summary = ", ".join(f"{k}: {v}" for k, v in ents.items() if v) or "—"
         domain_val = r.get("structured", {}).get("requirement_type", "General Urban Planning")
         rows.append(
             {
                 "#": idx,
+                "ID": f"REQ-{idx:03d}",
                 "Sentence": r["sentence"],
                 "Screening": (
                     f"{r['screening_label']} ({r['screening_confidence']:.2%})"
                     if r["screening_confidence"] is not None
-                    else "Bypassed (Triage Active)"
+                    else "Bypassed (Rule Triage)"
                 ),
                 "Civil Domain": domain_val,
                 "Final Priority": r.get("priority", "LOW"),
-                "Tier 1 Score": r.get("priority_score", 0),
+                "Score": r.get("priority_score", 0),
                 "Extracted Entities": ent_summary,
+                "Triggered Signals": tier1,
                 "Audit Rationale": f"Tier 1: {tier1} | Tier 2: {tier2} | Tier 3: {tier3}",
             }
         )
         structured_records.append(
             {
-                "id": f"REQ-LIVE-{idx:03d}",
+                "id": f"REQ-{idx:03d}",
                 "sentence": r["sentence"],
                 "screening": {
                     "label": r.get("screening_label"),
@@ -384,6 +391,7 @@ def analyze_custom_text(
     json_payload = {
         "metadata": {
             "engine": "SPHERE",
+            "source": source_name,
             "mode": "Full Local Neural + 3-Tier Cascade" if use_local_neural else "Lightweight 3-Tier Rule Cascade",
             "total_requirements": len(structured_records),
             "priority_distribution": prio_counts,
@@ -402,184 +410,223 @@ def badge_html(label: str, kind: str) -> str:
     return f'<span class="badge {cls}">{label}</span>'
 
 
-def main() -> None:
-    try:
-        meta, df_clusters, df_reqs = load_corpus()
-    except Exception as exc:
-        st.error(f"Could not load dataset: {exc}")
-        st.stop()
-
-    has_cls, has_ner = local_neural_available()
-
-    # ── Sidebar ───────────────────────────────────────────────────────────────
-    with st.sidebar:
-        if LOGO_PATH.exists():
-            st.image(str(LOGO_PATH), use_container_width=True)
-        else:
-            st.title("🌍 SPHERE")
-        st.caption(
-            "Stakeholder Prioritization & Holistic Environmental Requirements Engine"
-        )
-        st.divider()
-        st.markdown("**Runtime Environment**")
-        if has_cls and has_ner:
-            st.success("Full Local Neural Mode Available (DistilBERT + spaCy BERT NER)")
-        else:
-            st.info(
-                "Cloud Lightweight Mode Active: Explorer (10,691 clusters) + "
-                "3-Tier Rule Priority Cascade (No GPU/Cloud OOM)"
-            )
-        st.markdown("**Project Metadata**")
-        st.markdown(
-            "- **Authors:** Shivang Mangal & Devanshi Jain\n"
-            "- **Institution:** UPES, Dehradun\n"
-            "- **Corpus:** EU Open Consultations (10,000 docs / 283 initiatives)\n"
-            "- **Extracted:** 33,613 reqs in 10,691 clusters"
-        )
-        st.divider()
-        st.caption("Local single-command Chrome launch: `streamlit run app.py`")
-
-    # ── Header ────────────────────────────────────────────────────────────────
-    st.title("SPHERE: Civil Infrastructure Requirements Analytics")
+def render_upload_page(has_cls: bool, has_ner: bool) -> None:
+    """Page 1: Upload-first intake flow matching the React app's Home -> Upload design."""
     st.markdown(
-        "Interactive dashboard for exploring **33,613** extracted requirements organized into "
-        "**10,691** semantic clusters from European Union public consultations, alongside a "
-        "real-time civil requirement analyzer."
+        """
+        <div class="hero-box">
+            <div class="hero-title">AI Requirements Engineering for Civil Infrastructure</div>
+            <p class="hero-sub">
+                Upload civil consultation documents (<code>.csv</code>, <code>.pdf</code>, <code>.txt</code>, <code>.json</code>),
+                paste stakeholder feedback, or open the pre-processed 10,000-submission EU consultation corpus.
+                SPHERE extracts, structures, prioritizes, and exports results in structured JSON and CSV.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
 
-    tab1, tab2, tab3, tab4 = st.tabs(
+    col_up, col_pre = st.columns([1.35, 1.0], gap="large")
+
+    with col_up:
+        st.subheader("1. Upload Consultation Dataset")
+        uploaded_file = st.file_uploader(
+            "Select a .csv, .pdf, .txt, or .json consultation file",
+            type=["csv", "pdf", "txt", "json"],
+            help="CSV tables auto-detect Requirement_Text/text/comment columns; PDFs extract full text; JSON runs JSONPreprocessor.",
+        )
+
+        preset_choice = st.selectbox(
+            "Or choose a sample civil consultation text if no file is uploaded",
+            list(SAMPLE_CONSULTATIONS.keys()),
+        )
+        default_text = ""
+        src_label = "Custom Text"
+        if uploaded_file is not None:
+            default_text, src_info = extract_text_from_upload(uploaded_file)
+            src_label = f"{uploaded_file.name} ({src_info})"
+            st.success(f"Loaded `{uploaded_file.name}` ({src_info})")
+        else:
+            default_text = SAMPLE_CONSULTATIONS[preset_choice]
+            src_label = f"Sample: {preset_choice}"
+
+        text_to_process = st.text_area(
+            "Preview / Edit Text to Process",
+            value=default_text,
+            height=145,
+        )
+
+        o1, o2 = st.columns(2)
+        with o1:
+            use_neural = st.checkbox(
+                "Enable Local DistilBERT + Civil NER",
+                value=False,
+                disabled=not (has_cls and has_ner),
+                help="Available automatically on workstations/servers with saved model weights.",
+            )
+        with o2:
+            tau = st.slider("Screening Threshold (τ)", 0.1, 0.9, 0.50, 0.05)
+
+        if st.button("🚀 Process & View Structured Requirements", type="primary", use_container_width=True):
+            if not text_to_process.strip():
+                st.warning("Please upload a non-empty file or enter consultation text.")
+            else:
+                prog = st.progress(0, text="Ingesting & normalizing text...")
+                time.sleep(0.15)
+                prog.progress(45, text="Structuring into 5 civil domains...")
+                res_df, payload = analyze_custom_text(
+                    text_to_process,
+                    source_name=src_label,
+                    conf_threshold=tau,
+                    use_local_neural=use_neural,
+                )
+                prog.progress(100, text="Priority arbitration complete.")
+                st.session_state["active_mode"] = "uploaded"
+                st.session_state["uploaded_df"] = res_df
+                st.session_state["uploaded_json"] = payload
+                st.session_state["uploaded_source"] = src_label
+                st.session_state["page"] = "results"
+                st.rerun()
+
+    with col_pre:
+        st.subheader("2. Explore Pre-Processed Corpus")
+        st.markdown(
+            """
+            Open the full **SPHERE EU Consultation Benchmark** compiled from
+            **10,000** submissions across **283** European Union initiatives:
+            - **54,026** segmented candidate sentences
+            - **33,613** retained actionable requirements (`92.46%` DistilBERT recall)
+            - **10,691** semantic clusters (`2,098` multi-member + `8,593` singletons)
+            - **5** civil infrastructure domains & **3-tier** safety triage
+            - Full **Structured JSON** and **CSV** download built in
+            """
+        )
+        if st.button("📊 Open Structured Benchmark Corpus (10,691 Clusters)", use_container_width=True):
+            st.session_state["active_mode"] = "corpus"
+            st.session_state["page"] = "results"
+            st.rerun()
+
+        st.divider()
+        st.caption(
+            "Pipeline Metrics: DistilBERT ROC AUC `0.8213` | Civil NER Test Micro F1 `95.24%` | "
+            "Peak RTX 3050 VRAM `762.6 MB`."
+        )
+
+
+def render_uploaded_results() -> None:
+    """Page 2A: Structured dashboard & JSON/CSV export for user-uploaded datasets."""
+    res_df: pd.DataFrame = st.session_state.get("uploaded_df", pd.DataFrame())
+    payload: dict[str, Any] = st.session_state.get("uploaded_json", {})
+    src_label: str = st.session_state.get("uploaded_source", "Uploaded Dataset")
+
+    top_l, top_r1, top_r2, top_r3 = st.columns([2.2, 1.0, 1.3, 1.1])
+    with top_l:
+        st.title("Structured Requirements Output")
+        st.caption(f"Source: **{src_label}** · Mode: `{payload.get('metadata', {}).get('mode', '')}`")
+    with top_r1:
+        if st.button("⬅ New Upload", use_container_width=True):
+            st.session_state["page"] = "upload"
+            st.rerun()
+    with top_r2:
+        st.download_button(
+            "⬇ Download Structured JSON",
+            data=json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8"),
+            file_name="sphere_analyzed_requirements.json",
+            mime="application/json",
+            type="primary",
+            use_container_width=True,
+        )
+    with top_r3:
+        st.download_button(
+            "⬇ Download CSV",
+            data=res_df.to_csv(index=False).encode("utf-8"),
+            file_name="sphere_analyzed_requirements.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
+
+    if res_df.empty:
+        st.warning("No sentences were extracted from the submitted input.")
+        return
+
+    k1, k2, k3, k4 = st.columns(4)
+    high_cnt = int((res_df["Final Priority"] == "HIGH").sum())
+    med_cnt = int((res_df["Final Priority"] == "MEDIUM").sum())
+    env_cnt = int((res_df["Civil Domain"] == "Environmental").sum())
+    for col, lbl, val, sub in [
+        (k1, "Extracted Requirements", str(len(res_df)), "Segmented & structured"),
+        (k2, "HIGH Priority", str(high_cnt), f"{med_cnt} MEDIUM priority"),
+        (k3, "Environmental Domain", str(env_cnt), "Rule + keyword mapped"),
+        (k4, "Top Civil Domain", res_df["Civil Domain"].mode().iloc[0], "Most frequent sector"),
+    ]:
+        col.markdown(
+            f'<div class="kpi-card"><div class="kpi-label">{lbl}</div>'
+            f'<div class="kpi-value">{val}</div><div class="kpi-sub">{sub}</div></div>',
+            unsafe_allow_html=True,
+        )
+
+    st.markdown("")
+    f_col1, f_col2, f_col3 = st.columns([1.4, 1.0, 1.0])
+    with f_col1:
+        kw = st.text_input("Filter structured items by keyword", placeholder="Search text or signal...").strip().lower()
+    with f_col2:
+        doms = sorted(res_df["Civil Domain"].unique().tolist())
+        sel_dom = st.multiselect("Filter Civil Domain", doms, default=doms)
+    with f_col3:
+        sel_prio = st.multiselect("Filter Priority", ["HIGH", "MEDIUM", "LOW"], default=["HIGH", "MEDIUM", "LOW"])
+
+    view_df = res_df[res_df["Civil Domain"].isin(sel_dom) & res_df["Final Priority"].isin(sel_prio)].copy()
+    if kw:
+        view_df = view_df[
+            view_df["Sentence"].str.lower().str.contains(kw, na=False)
+            | view_df["Audit Rationale"].str.lower().str.contains(kw, na=False)
+        ]
+
+    tab_cards, tab_table, tab_json = st.tabs(["🗂️ Structured Cards", "📋 Structured Table", "{ } JSON Output"])
+
+    with tab_cards:
+        prio_rank = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
+        view_df["_rank"] = view_df["Final Priority"].map(prio_rank).fillna(3)
+        for _, r in view_df.sort_values(by=["_rank", "Score"], ascending=[True, False]).iterrows():
+            with st.container(border=True):
+                st.markdown(
+                    badge_html(r["Final Priority"], r["Final Priority"])
+                    + badge_html(r["Civil Domain"], "DOM")
+                    + f" **`{r['ID']}`** · **Score:** `{r['Score']}` · **Screening:** `{r['Screening']}`",
+                    unsafe_allow_html=True,
+                )
+                st.markdown(f"**{r['Sentence']}**")
+                if r["Extracted Entities"] != "—":
+                    st.caption(f"Entities: {r['Extracted Entities']}")
+                st.caption(f"Audit Trail: {r['Audit Rationale']}")
+
+    with tab_table:
+        st.dataframe(view_df.drop(columns=["_rank"], errors="ignore"), use_container_width=True, hide_index=True)
+
+    with tab_json:
+        st.json(payload)
+
+
+def render_corpus_results(df_clusters: pd.DataFrame, df_reqs: pd.DataFrame) -> None:
+    """Page 2B: Structured explorer & benchmarks over the 10,691-cluster EU consultation dataset."""
+    h1, h2 = st.columns([3.5, 1.1])
+    with h1:
+        st.title("SPHERE Structured Requirements Dashboard")
+        st.caption("10,000 EU Consultation Submissions · 33,613 Actionable Requirements · 10,691 Semantic Clusters")
+    with h2:
+        if st.button("⬅ Upload New Dataset", use_container_width=True):
+            st.session_state["page"] = "upload"
+            st.rerun()
+
+    tab_exp, tab_ov, tab_arch = st.tabs(
         [
-            "📊 Overview & Benchmarks",
             "🔍 Cluster Explorer (10,691)",
-            "⚡ Live Requirement Analyzer",
-            "🏗️ Pipeline & Architecture",
+            "📊 Overview & Benchmarks",
+            "🏗️ Pipeline & Hardware Specs",
         ]
     )
 
-    # ── TAB 1: OVERVIEW ───────────────────────────────────────────────────────
-    with tab1:
-        k1, k2, k3, k4, k5 = st.columns(5)
-        kpis = [
-            (k1, "Raw Submissions", "10,000", "283 EU Initiatives (54,026 sents)"),
-            (k2, "Retained Requirements", f"{len(df_reqs):,}", "62.22% DistilBERT retention"),
-            (k3, "Thematic Clusters", f"{len(df_clusters):,}", "2,098 multi · 8,593 singleton"),
-            (k4, "DistilBERT Recall / AUC", "92.46%", "F1 84.79% · ROC AUC 0.8213"),
-            (k5, "Civil NER Test F1", "95.24%", "Stakeholder 100% · Metric 91.89%"),
-        ]
-        for col, lbl, val, sub in kpis:
-            col.markdown(
-                f'<div class="kpi-card"><div class="kpi-label">{lbl}</div>'
-                f'<div class="kpi-value">{val}</div>'
-                f'<div class="kpi-sub">{sub}</div></div>',
-                unsafe_allow_html=True,
-            )
-
-        st.markdown("")
-        c_left, c_right = st.columns(2)
-
-        with c_left:
-            st.subheader("Civil Domain Breakdown (N = 33,613)")
-            dom_df = (
-                df_reqs["requirement_type"]
-                .value_counts()
-                .rename_axis("Domain")
-                .reset_index(name="Count")
-            )
-            dom_df["Share (%)"] = (dom_df["Count"] / len(df_reqs) * 100).round(2)
-            chart_dom = (
-                alt.Chart(dom_df)
-                .mark_bar(cornerRadiusTopRight=6, cornerRadiusBottomRight=6)
-                .encode(
-                    x=alt.X("Count:Q", title="Requirements Count"),
-                    y=alt.Y("Domain:N", sort="-x", title=None),
-                    color=alt.Color(
-                        "Domain:N",
-                        scale=alt.Scale(
-                            domain=list(DOMAIN_COLORS.keys()),
-                            range=list(DOMAIN_COLORS.values()),
-                        ),
-                        legend=None,
-                    ),
-                    tooltip=["Domain", "Count", "Share (%)"],
-                )
-                .properties(height=280)
-            )
-            st.altair_chart(chart_dom, use_container_width=True)
-
-        with c_right:
-            st.subheader("Priority Stratification: Requirements vs. Clusters")
-            req_p = df_reqs["priority"].value_counts(normalize=True).mul(100).round(2)
-            cls_p = df_clusters["priority"].value_counts(normalize=True).mul(100).round(2)
-            prio_rows = []
-            for tier in ["HIGH", "MEDIUM", "LOW"]:
-                prio_rows.append(
-                    {
-                        "Priority Tier": tier,
-                        "Unit": "Individual Requirements (33,613)",
-                        "Share (%)": float(req_p.get(tier, 0.0)),
-                    }
-                )
-                prio_rows.append(
-                    {
-                        "Priority Tier": tier,
-                        "Unit": "Safety-Elevated Clusters (10,691)",
-                        "Share (%)": float(cls_p.get(tier, 0.0)),
-                    }
-                )
-            prio_df = pd.DataFrame(prio_rows)
-            chart_prio = (
-                alt.Chart(prio_df)
-                .mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
-                .encode(
-                    x=alt.X("Priority Tier:N", sort=["HIGH", "MEDIUM", "LOW"], title=None),
-                    y=alt.Y("Share (%):Q", title="Share of Total (%)"),
-                    color=alt.Color(
-                        "Unit:N",
-                        scale=alt.Scale(range=["#64748B", "#DC2626"]),
-                        legend=alt.Legend(orient="bottom", title=None),
-                    ),
-                    xOffset="Unit:N",
-                    tooltip=["Priority Tier", "Unit", "Share (%)"],
-                )
-                .properties(height=280)
-            )
-            st.altair_chart(chart_prio, use_container_width=True)
-
-        st.subheader("Model Evaluation Summary")
-        b_col1, b_col2 = st.columns(2)
-        with b_col1:
-            st.markdown("**DistilBERT Binary Screening (Held-Out N = 300, τ = 0.50)**")
-            st.dataframe(
-                pd.DataFrame(
-                    [
-                        {"Metric": "Recall (Sensitivity)", "Score": "92.46%", "Detail": "184 TP / 15 FN"},
-                        {"Metric": "Precision", "Score": "78.30%", "Detail": "184 TP / 51 FP"},
-                        {"Metric": "F1-Score", "Score": "84.79%", "Detail": "Best epoch 3 (max_len 128)"},
-                        {"Metric": "Accuracy", "Score": "78.00%", "Detail": "184 TP + 50 TN / 300"},
-                        {"Metric": "ROC AUC", "Score": "0.8213", "Detail": "Held-out CUDA evaluation"},
-                    ]
-                ),
-                use_container_width=True,
-                hide_index=True,
-            )
-        with b_col2:
-            st.markdown("**Civil-Domain NER (`spaCy 3.8 + bert-base-uncased`)**")
-            st.dataframe(
-                pd.DataFrame(
-                    [
-                        {"Entity Class": "STAKEHOLDER", "Train Spans": 411, "Dev F1": "98.15%", "Test F1": "100.00%"},
-                        {"Entity Class": "METRIC", "Train Spans": 130, "Dev F1": "82.35%", "Test F1": "91.89%"},
-                        {"Entity Class": "INFRASTRUCTURE", "Train Spans": 38, "Dev F1": "0.00%", "Test F1": "0.00%"},
-                        {"Entity Class": "Overall (Micro Avg.)", "Train Spans": 579, "Dev F1": "89.93%", "Test F1": "95.24%"},
-                    ]
-                ),
-                use_container_width=True,
-                hide_index=True,
-            )
-
-    # ── TAB 2: CLUSTER EXPLORER ───────────────────────────────────────────────
-    with tab2:
-        st.subheader("Search & Triage 10,691 Thematic Clusters")
+    with tab_exp:
         f1, f2, f3, f4 = st.columns([1.4, 1.2, 1.2, 1.0])
         with f1:
             q = st.text_input(
@@ -588,11 +635,7 @@ def main() -> None:
                 placeholder="Search summaries or requirement text...",
             ).strip()
         with f2:
-            sel_prio = st.multiselect(
-                "Priority Tier",
-                ["HIGH", "MEDIUM", "LOW"],
-                default=["HIGH", "MEDIUM", "LOW"],
-            )
+            sel_prio = st.multiselect("Priority Tier", ["HIGH", "MEDIUM", "LOW"], default=["HIGH", "MEDIUM", "LOW"])
         with f3:
             all_domains = sorted(df_clusters["primary_domain"].unique().tolist())
             sel_dom = st.multiselect("Primary Civil Domain", all_domains, default=all_domains)
@@ -622,32 +665,17 @@ def main() -> None:
         filtered = df_clusters[mask].copy()
         prio_rank = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
         filtered["_rank"] = filtered["priority"].map(prio_rank).fillna(3)
-        filtered = filtered.sort_values(
-            by=["_rank", "size", "silhouette_score"], ascending=[True, False, False]
-        )
+        filtered = filtered.sort_values(by=["_rank", "size", "silhouette_score"], ascending=[True, False, False])
 
-        m1, m2, m3, m4 = st.columns([1.4, 1.4, 1.6, 1.6])
+        m1, m2, m3, m4 = st.columns([1.3, 1.3, 1.7, 1.7])
         m1.metric("Matching Clusters", f"{len(filtered):,}")
         m2.metric("Matching Requirements", f"{int(filtered['size'].sum()):,}")
         export_cols = ["group_id", "priority", "primary_domain", "size", "silhouette_score", "max_confidence", "summary"]
-        m3.download_button(
-            "Download Filtered CSV",
-            data=filtered[export_cols].to_csv(index=False).encode("utf-8"),
-            file_name="sphere_filtered_clusters.csv",
-            mime="text/csv",
-            use_container_width=True,
-        )
         filtered_json_payload = {
             "metadata": {
                 "exported_clusters": len(filtered),
                 "exported_requirements": int(filtered["size"].sum()),
-                "filters": {
-                    "priorities": sel_prio,
-                    "domains": sel_dom,
-                    "cluster_kind": sel_kind,
-                    "min_silhouette": min_sil,
-                    "query": q,
-                },
+                "filters": {"priorities": sel_prio, "domains": sel_dom, "cluster_kind": sel_kind, "query": q},
             },
             "requirement_groups": [
                 {
@@ -662,11 +690,19 @@ def main() -> None:
                 for _, row in filtered.iterrows()
             ],
         }
-        m4.download_button(
-            "Download Structured JSON",
+        m3.download_button(
+            "⬇ Download Structured JSON",
             data=json.dumps(filtered_json_payload, indent=2, ensure_ascii=False).encode("utf-8"),
             file_name="sphere_filtered_clusters.json",
             mime="application/json",
+            type="primary",
+            use_container_width=True,
+        )
+        m4.download_button(
+            "⬇ Download Filtered CSV",
+            data=filtered[export_cols].to_csv(index=False).encode("utf-8"),
+            file_name="sphere_filtered_clusters.csv",
+            mime="text/csv",
             use_container_width=True,
         )
 
@@ -689,126 +725,141 @@ def main() -> None:
                         unsafe_allow_html=True,
                     )
                     st.markdown(f"**Cluster Summary:** {row['summary'] or 'Single short requirement.'}")
-                    st.markdown("**Constituent Citizen Submissions & Triggered Signals:**")
-                    req_table = []
-                    for r in row["raw_requirements"]:
-                        req_table.append(
-                            {
-                                "Sentence": r.get("sentence", ""),
-                                "Priority": r.get("priority", ""),
-                                "Score": r.get("priority_score", 0),
-                                "Confidence": round(float(r.get("confidence", 0.0) or 0.0), 4),
-                                "Triggered Signals": "; ".join(r.get("priority_reasons", [])),
-                            }
-                        )
+                    req_table = [
+                        {
+                            "Sentence": r.get("sentence", ""),
+                            "Priority": r.get("priority", ""),
+                            "Score": r.get("priority_score", 0),
+                            "Confidence": round(float(r.get("confidence", 0.0) or 0.0), 4),
+                            "Triggered Signals": "; ".join(r.get("priority_reasons", [])),
+                        }
+                        for r in row["raw_requirements"]
+                    ]
                     st.dataframe(pd.DataFrame(req_table), use_container_width=True, hide_index=True)
 
-    # ── TAB 3: LIVE ANALYZER ──────────────────────────────────────────────────
-    with tab3:
-        st.subheader("Live Civil Consultation Analyzer")
-        st.markdown(
-            "Upload a consultation file (`.txt`, `.csv`, `.json`) or paste stakeholder text below. "
-            "Five-domain mapping and the **3-tier priority cascade** execute instantaneously everywhere; "
-            "local workstations with saved weights can also enable DistilBERT + spaCy BERT NER."
-        )
-
-        uploaded_file = st.file_uploader(
-            "Upload Consultation File (.txt, .csv, .json)",
-            type=["txt", "csv", "json"],
-            help="Supports raw text files, CSV tables (e.g., Requirement_Text/text/comment columns), or JSON consultation payloads.",
-        )
-
-        if uploaded_file is not None:
-            user_text, src_info = extract_text_from_upload(uploaded_file)
-            st.success(f"Loaded `{uploaded_file.name}` ({src_info}) — ready to analyze & export.")
-        else:
-            preset = st.selectbox("Or Load Sample Consultation Text", list(SAMPLE_CONSULTATIONS.keys()))
-            user_text = st.text_area(
-                "Citizen or Stakeholder Consultation Feedback",
-                value=SAMPLE_CONSULTATIONS[preset],
-                height=135,
+    with tab_ov:
+        k1, k2, k3, k4, k5 = st.columns(5)
+        for col, lbl, val, sub in [
+            (k1, "Raw Submissions", "10,000", "283 EU Initiatives (54,026 sents)"),
+            (k2, "Retained Requirements", f"{len(df_reqs):,}", "62.22% DistilBERT retention"),
+            (k3, "Thematic Clusters", f"{len(df_clusters):,}", "2,098 multi · 8,593 singleton"),
+            (k4, "DistilBERT Recall / AUC", "92.46%", "F1 84.79% · ROC AUC 0.8213"),
+            (k5, "Civil NER Test F1", "95.24%", "Stakeholder 100% · Metric 91.89%"),
+        ]:
+            col.markdown(
+                f'<div class="kpi-card"><div class="kpi-label">{lbl}</div>'
+                f'<div class="kpi-value">{val}</div><div class="kpi-sub">{sub}</div></div>',
+                unsafe_allow_html=True,
             )
 
-        c_opt1, c_opt2, c_opt3 = st.columns([1.4, 1.4, 1.2])
-        with c_opt1:
-            use_neural = st.checkbox(
-                "Enable Local DistilBERT Screening + Civil NER",
-                value=False,
-                disabled=not (has_cls and has_ner),
-                help="Available automatically when saved model checkpoints exist on local disk/GPU server.",
+        st.markdown("")
+        c_left, c_right = st.columns(2)
+        with c_left:
+            st.subheader("Civil Domain Breakdown (N = 33,613)")
+            dom_df = df_reqs["requirement_type"].value_counts().rename_axis("Domain").reset_index(name="Count")
+            dom_df["Share (%)"] = (dom_df["Count"] / len(df_reqs) * 100).round(2)
+            chart_dom = (
+                alt.Chart(dom_df)
+                .mark_bar(cornerRadiusTopRight=6, cornerRadiusBottomRight=6)
+                .encode(
+                    x=alt.X("Count:Q", title="Requirements Count"),
+                    y=alt.Y("Domain:N", sort="-x", title=None),
+                    color=alt.Color("Domain:N", scale=alt.Scale(domain=list(DOMAIN_COLORS.keys()), range=list(DOMAIN_COLORS.values())), legend=None),
+                    tooltip=["Domain", "Count", "Share (%)"],
+                )
+                .properties(height=280)
             )
-        with c_opt2:
-            tau = st.slider("Screening Confidence Threshold (τ)", 0.1, 0.9, 0.50, 0.05)
-        with c_opt3:
-            run_btn = st.button("Analyze Requirements", type="primary", use_container_width=True)
+            st.altair_chart(chart_dom, use_container_width=True)
 
-        if run_btn or user_text.strip():
-            res_df, json_payload = analyze_custom_text(user_text, conf_threshold=tau, use_local_neural=use_neural)
-            if res_df.empty:
-                st.info("Upload a file or enter one or more complete sentences to analyze.")
-            else:
-                r1, r2, r3 = st.columns(3)
-                r1.metric("Segmented Sentences", len(res_df))
-                r2.metric("HIGH Priority Detected", int((res_df["Final Priority"] == "HIGH").sum()))
-                r3.metric(
-                    "Top Civil Domain",
-                    res_df["Civil Domain"].mode().iloc[0] if not res_df.empty else "—",
-                )
-                st.dataframe(res_df, use_container_width=True, hide_index=True)
-
-                dl1, dl2 = st.columns(2)
-                dl1.download_button(
-                    "Download Structured JSON",
-                    data=json.dumps(json_payload, indent=2, ensure_ascii=False).encode("utf-8"),
-                    file_name="sphere_analyzed_requirements.json",
-                    mime="application/json",
-                    use_container_width=True,
-                )
-                dl2.download_button(
-                    "Download Analyzed CSV",
-                    data=res_df.to_csv(index=False).encode("utf-8"),
-                    file_name="sphere_analyzed_requirements.csv",
-                    mime="text/csv",
-                    use_container_width=True,
-                )
-                with st.expander("Preview Structured JSON Output"):
-                    st.json(json_payload)
-
-    # ── TAB 4: PIPELINE & HARDWARE ────────────────────────────────────────────
-    with tab4:
-        st.subheader("Eight-Phase Local-First Architecture & GPU Benchmarks")
-        col_a, col_b = st.columns(2)
-        with col_a:
-            st.markdown(
-                """
-                **Cascading NLP Architecture (`SPHERE_Codebase/Model`)**
-                1. **Ingestion & Cleanup (`JSONPreprocessor`):** Strips URLs, emails, markup; normalizes UTF-8.
-                2. **Sentence Splitting:** Segments feedback at `(?<=[.!?])\\s+` (`10,000` docs -> `54,026` sents).
-                3. **Binary Screening (`DistilBERT`):** Filters conversational noise (`92.46%` recall -> `33,613` kept).
-                4. **Civil NER (`spaCy 3.8 + bert-base-uncased`):** Extracts `STAKEHOLDER`, `INFRASTRUCTURE`, `METRIC`.
-                5. **Five-Domain Structuring:** Maps requirements across Urban Planning, Environmental, Health, Transport, Sustainability.
-                6. **Semantic Clustering (`SBERT + UMAP + HDBSCAN`):** Projects `384d -> 5d`, discovers `10,691` clusters.
-                7. **3-Tier Priority Cascade:** `RequirementPrioritizer` -> `SemanticPriorityCorrector` -> `FinalPriorityArbiter`.
-                8. **Synthesis & Audit Trail:** Local `T5-small` cluster summary + traceable signal rationales.
-                """
+        with c_right:
+            st.subheader("Priority Stratification: Requirements vs. Clusters")
+            req_p = df_reqs["priority"].value_counts(normalize=True).mul(100).round(2)
+            cls_p = df_clusters["priority"].value_counts(normalize=True).mul(100).round(2)
+            prio_df = pd.DataFrame(
+                [
+                    {"Priority Tier": tier, "Unit": "Requirements (33,613)", "Share (%)": float(req_p.get(tier, 0.0))}
+                    for tier in ["HIGH", "MEDIUM", "LOW"]
+                ]
+                + [
+                    {"Priority Tier": tier, "Unit": "Clusters (10,691)", "Share (%)": float(cls_p.get(tier, 0.0))}
+                    for tier in ["HIGH", "MEDIUM", "LOW"]
+                ]
             )
-        with col_b:
-            st.markdown("**Measured GPU Footprint (`NVIDIA RTX 3050 4,096 MB VRAM`)**")
-            hw_df = pd.DataFrame(
+            chart_prio = (
+                alt.Chart(prio_df)
+                .mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
+                .encode(
+                    x=alt.X("Priority Tier:N", sort=["HIGH", "MEDIUM", "LOW"], title=None),
+                    y=alt.Y("Share (%):Q", title="Share of Total (%)"),
+                    color=alt.Color("Unit:N", scale=alt.Scale(range=["#64748B", "#DC2626"]), legend=alt.Legend(orient="bottom", title=None)),
+                    xOffset="Unit:N",
+                    tooltip=["Priority Tier", "Unit", "Share (%)"],
+                )
+                .properties(height=280)
+            )
+            st.altair_chart(chart_prio, use_container_width=True)
+
+    with tab_arch:
+        st.subheader("Eight-Phase Pipeline & GPU Hardware Profile (NVIDIA RTX 3050 4,096 MB)")
+        st.dataframe(
+            pd.DataFrame(
                 [
                     {"Stage": "DistilBERT Screening (batch 64)", "Peak Allocated": "532.7 MB", "CUDA Reserved": "652.0 MB", "Speed": "258.1 sents/s"},
                     {"Stage": "Civil Transformer NER (batch 32)", "Peak Allocated": "466.0 MB", "CUDA Reserved": "522.0 MB", "Speed": "13.2 sents/s"},
                     {"Stage": "SBERT all-MiniLM-L6-v2 (batch 32)", "Peak Allocated": "536.1 MB", "CUDA Reserved": "586.0 MB", "Speed": "694.9 sents/s"},
                     {"Stage": "T5-Small Summarizer (sequential)", "Peak Allocated": "762.6 MB", "CUDA Reserved": "812.0 MB", "Speed": "1.6 clust/s"},
                 ]
-            )
-            st.dataframe(hw_df, use_container_width=True, hide_index=True)
+            ),
+            use_container_width=True,
+            hide_index=True,
+        )
 
-            st.info(
-                "**Deployment Ready:** This `app.py` runs locally in Chrome via `streamlit run app.py`, "
-                "deploys in 2 minutes on Streamlit Community Cloud (`share.streamlit.io`) using "
-                "`data/sphere_clusters.json.gz` (2.0 MB), or containers via the included `Dockerfile`."
-            )
+
+def main() -> None:
+    if "page" not in st.session_state:
+        st.session_state["page"] = "upload"
+    if "active_mode" not in st.session_state:
+        st.session_state["active_mode"] = "corpus"
+
+    has_cls, has_ner = local_neural_available()
+
+    try:
+        _, df_clusters, df_reqs = load_corpus()
+    except Exception as exc:
+        st.error(f"Could not load dataset: {exc}")
+        st.stop()
+
+    with st.sidebar:
+        if LOGO_PATH.exists():
+            st.image(str(LOGO_PATH), use_container_width=True)
+        else:
+            st.title("🌍 SPHERE")
+        st.caption("Civic Infrastructure Requirements Engineering")
+        st.divider()
+
+        nav_options = ["1. Upload Dataset", "2. Structured Output & Explorer"]
+        cur_idx = 0 if st.session_state["page"] == "upload" else 1
+        choice = st.radio("Workflow Step", nav_options, index=cur_idx)
+        target_page = "upload" if choice.startswith("1.") else "results"
+        if target_page != st.session_state["page"]:
+            st.session_state["page"] = target_page
+            st.rerun()
+
+        st.divider()
+        st.markdown("**Runtime Mode**")
+        if has_cls and has_ner:
+            st.success("Full Local Neural Mode Ready (DistilBERT + spaCy NER)")
+        else:
+            st.info("Cloud Mode Active (3-Tier Rule Engine + 10,691-Cluster Corpus)")
+        st.caption("Authors: Shivang Mangal & Devanshi Jain · UPES")
+
+    if st.session_state["page"] == "upload":
+        render_upload_page(has_cls, has_ner)
+    else:
+        if st.session_state.get("active_mode") == "uploaded" and "uploaded_df" in st.session_state:
+            render_uploaded_results()
+        else:
+            render_corpus_results(df_clusters, df_reqs)
 
 
 if __name__ == "__main__":
