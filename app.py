@@ -232,10 +232,10 @@ def process_uploaded_file(uploaded_file) -> tuple[pd.DataFrame, dict[str, Any]]:
             _walk(parsed)
             raw_texts = collected
 
-    # Segment sentences cleanly (cap raw records cleanly for interactive responsiveness)
+    # Segment sentences cleanly in O(N) linear time across large datasets
     sentences: list[str] = []
-    for item in raw_texts[:1500]:
-        cleaned = preprocessor._clean_text(str(item))
+    for item in raw_texts:
+        cleaned = preprocessor._clean_text(str(item)[:2000])
         if not cleaned:
             continue
         if cleaned[-1] not in ".!?":
@@ -258,7 +258,7 @@ def process_uploaded_file(uploaded_file) -> tuple[pd.DataFrame, dict[str, Any]]:
 
     reqs = prioritizer.prioritize_all(reqs)
     reqs = corrector.correct_all(reqs)
-    reqs = arbiter.arbitrate_all(reqs)
+    reqs = [arbiter.arbitrate(r, None) for r in reqs]
 
     rows: list[dict[str, Any]] = []
     records: list[dict[str, Any]] = []
@@ -358,9 +358,14 @@ def render_results_page() -> None:
             st.session_state["page"] = "upload"
             st.rerun()
     with c2:
+        json_str = (
+            json.dumps(payload, indent=2, ensure_ascii=False)
+            if len(df_res) <= 5000
+            else json.dumps(payload, ensure_ascii=False)
+        )
         st.download_button(
             "⬇ Download JSON",
-            data=json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8"),
+            data=json_str.encode("utf-8"),
             file_name="sphere_structured_data.json",
             mime="application/json",
             type="primary",
