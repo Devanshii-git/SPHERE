@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="assets/sphere_logo.png" alt="SPHERE — Stakeholder Prioritization and Holistic Environmental Requirements Engine" width="480" />
+<img src="assets/sphere_logo.png" alt="SPHERE — Stakeholder Prioritization and Holistic Environmental Requirements Engine" width="520" />
 
-### AI-Driven Requirements Engineering for Civil Infrastructure & Sustainability
+### Stakeholder Prioritization and Holistic Environmental Requirements Engine
 
 [![Python](https://img.shields.io/badge/Python-3.10--3.12-3776AB?logo=python&logoColor=white)](#how-to-run--deploy)
 [![Streamlit](https://img.shields.io/badge/UI-Streamlit_App-FF4B4B?logo=streamlit&logoColor=white)](#option-a-streamlit-web-app-recommended)
@@ -12,19 +12,55 @@
 [![Local First](https://img.shields.io/badge/Deployment-Local_First_%7C_Zero_Cloud_Calls-1E3A8A)](#key-highlights)
 
 <p>
+  <a href="#introduction">Introduction</a> ·
+  <a href="#methodology">Methodology</a> ·
   <a href="#key-highlights">Key Highlights</a> ·
-  <a href="#interactive-pipeline-architecture">Pipeline</a> ·
+  <a href="#graphical-abstract">Graphical Abstract</a> ·
+  <a href="#interactive-pipeline-architecture">Architecture</a> ·
   <a href="#empirical-benchmarks--validation">Benchmarks</a> ·
   <a href="#how-to-run--deploy">How to Run</a> ·
-  <a href="#references">References [1–19]</a> ·
-  <a href="#authors--acknowledgments">Authors</a>
+  <a href="#references">References [1–19]</a>
 </p>
 
 </div>
 
 ---
 
-> **SPHERE** (*Stakeholder Prioritization and Holistic Environmental Requirements Engine*) is an eight-phase, local-first Natural Language Processing (NLP) framework that converts noisy public consultation submissions into structured, clustered, and safety-prioritized civil infrastructure requirements.
+> **SPHERE** (*Stakeholder Prioritization and Holistic Environmental Requirements Engine*) is an eight-phase, local-first Natural Language Processing (NLP) framework that converts unstructured public consultation submissions into structured, clustered, and safety-prioritized civil infrastructure requirements.
+
+---
+
+## Introduction
+
+### Background & Problem Statement
+Public authorities rely on digital consultation portals to invite residents, civic organizations, and industry groups to submit commentary before enacting environmental, transport, or municipal reforms [1], [2]. At scale, these portals accumulate thousands of free-text submissions whose noise, conversational grammar, and cross-sector diversity exceed manual planning review capacity [1], [2]. Existing **software NLP4RE** models (such as NoRBERT [5] and classical normalization baselines [17]) target digital system schemas rather than public health, water directives, or built-asset safety, whereas **civil construction NLP** systems target standardized building codes written by licensed engineers [8], [9], [10], [11] rather than informal public commentary. Simultaneously, transmitting public consultation records to commercial cloud LLMs creates token costs and **GDPR data-sovereignty** barriers.
+
+### Project Objectives (`O1`–`O4`)
+* **O1 — Recall-Prioritized Noise Screening:** Train and benchmark a lightweight transformer classifier (`DistilBERT`) that retains `> 90%` of actionable directives while filtering conversational filler upstream.
+* **O2 — Civil-Domain Entity Extraction & Taxonomy Routing:** Adapt a `spaCy 3.8 bert-base-uncased` NER parser to extract `STAKEHOLDER`, `INFRASTRUCTURE`, and `METRIC` spans, and classify every requirement across five civil domains (`General Urban Planning`, `Environmental`, `Public Health`, `Transportation & Mobility`, and `Sustainability`).
+* **O3 — Unsupervised Thematic Clustering & Local Synthesis:** Project `384`-dimensional `Sentence-BERT` vectors via `5D UMAP`, group recurring concerns via `HDBSCAN` while preserving unclustered outliers as singletons, and summarize dense clusters locally via `T5-small`.
+* **O4 — Explainable Priority Triage & Edge Execution:** Combine a three-tier deterministic arbiter (`RequirementPrioritizer` -> `SemanticPriorityCorrector` -> `FinalPriorityArbiter`) with a local workstation footprint (`<= 4,096 MB` VRAM) and interactive upload/export dashboards.
+
+---
+
+## Methodology
+
+### Experimental Corpus & Benchmarks
+SPHERE is evaluated on **`SPHERE_10000_Requirements_Dataset.csv`** (`62.63 MB`, `10,000` European Union open consultation submissions matched to **`283` unique initiatives** in `consultations_meta.csv`). Following a `1,000`-character preprocessing bound in the corpus export, `JSONPreprocessor` and sentence boundary splitting expand the corpus into **`54,026` candidate sentences**, supplemented by two dual-annotator supervised splits: **`2,000` classifier sentences** (`1,700` train / `300` held-out test) and **`488` NER sentences** (`390` train [`579` spans] / `49` dev [`75` spans] / `49` test [`64` spans]).
+
+### Eight-Phase Processing Pipeline
+1. **Phases 1–2 (Ingestion & Segmentation):** `JSONPreprocessor` strips URLs, emails, and markup, normalizes UTF-8 whitespace, and splits sentences at `(?<=[.!?])\s+`.
+2. **Phase 3 (DistilBERT Binary Screening — `O1`):** Fine-tuned `distilbert-base-uncased` [14] (`5` epochs, `AdamW lr = 2e-5`, `10%` linear warmup, `max_length = 128`, `batch_size = 16`, best checkpoint at Epoch 3) classifies candidate sentences at threshold `τ = 0.50` (`batch = 64` CUDA inference).
+3. **Phases 4–4b (Civil NER & 5-Domain Structuring — `O2`):** Retained sentences pass to `spaCy 3.8` + `bert-base-uncased` [13], [19] (`window = 128`, `stride = 96`, `dropout = 0.35`, `AdamW lr = 5e-5`, `L2 = 0.05`, `100` warmup steps, `max_steps = 2,500`, `seed = 42`). `RequirementStructurer` trims leading articles/punctuation and classifies sentences across `DOM-01`–`DOM-05`.
+4. **Phase 5 (Manifold Projection & Clustering — `O3`):** `all-MiniLM-L6-v2` [15] generates `384`-d embeddings, `UMAP` reduces to `5` components (`cosine` metric, `n_neighbors = 15`, `random_state = 42`), and `HDBSCAN` [16] (`min_cluster_size in [2, 5]`, `min_samples = 1`, `eom`) discovers clusters while retaining label `-1` outliers as singletons.
+5. **Phase 6 (3-Tier Deterministic Priority Arbitration — `O4`):**
+   * *Tier 1 (`RequirementPrioritizer`):* Combines hazard/risk sentiment (`+4`), urgency/statutory terms (`+3`), deadlines (`+2`), modal strength (`+1/+0.5`), `METRIC` spans (`+1`), recurrence (`+1/+3`), and cosmetic dampeners (`-2`) with distribution guard (`>= 5 HIGH`, `>= 2 MEDIUM`, `< 2 LOW`).
+   * *Tier 2 (`SemanticPriorityCorrector`):* Checks `23` critical civil-asset terms (e.g., `water treatment`, `hospital`, `bridge`, `railway`, `sewage`, `dam`) and semantic urgency regexes while preventing cosmetic items from reaching `HIGH`.
+   * *Tier 3 (`FinalPriorityArbiter`):* Elevates cluster-level ratings when urgent safety/compliance directives appear inside multi-member groups.
+6. **Phases 7–8 (Synthesis, Audit Trail & Delivery):** Greedy local `T5-small` (`do_sample = False`, `max_length = min(80, max(15, words))`, skipped on single sentences `<= 20` words) generates cluster digests paired with triggered signal rationales and exported to structured JSON/CSV via Streamlit (`app.py`) and React (`mockData.json`).
+
+### Evaluation Criteria
+Classification and NER use **Precision**, **Recall**, **F1-score**, **Accuracy**, and **ROC AUC**; semantic clustering uses **Cosine Similarity** and the **Silhouette Coefficient** $s(i) = (b(i) - a(i)) / \max(a(i), b(i))$; edge efficiency is quantified on `CUDA` via peak allocated VRAM, peak reserved memory, and throughput.
 
 ---
 
