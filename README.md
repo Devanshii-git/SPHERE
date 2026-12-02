@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/sphere_logo.png" alt="SPHERE — Civic Requirements Engine" width="460" />
+<img src="assets/sphere_logo.png" alt="SPHERE — Stakeholder Prioritization and Holistic Environmental Requirements Engine" width="480" />
 
 ### AI-Driven Requirements Engineering for Civil Infrastructure & Sustainability
 

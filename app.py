@@ -249,16 +249,28 @@ def process_uploaded_file(uploaded_file) -> tuple[pd.DataFrame, dict[str, Any]]:
         return pd.DataFrame(), {"metadata": {"engine": "SPHERE", "total_requirements": 0}, "requirements": []}
 
     reqs: list[dict[str, Any]] = []
+    struct_cache: dict[str, dict[str, Any]] = {}
+    empty_grouped = {"STAKEHOLDER": [], "INFRASTRUCTURE": [], "METRIC": []}
     for sent in sentences:
-        req = {
-            "sentence": sent,
-            "grouped": {"STAKEHOLDER": [], "INFRASTRUCTURE": [], "METRIC": []},
-        }
-        reqs.append(structurer.structure(req))
+        cached_s = struct_cache.get(sent)
+        if cached_s is None:
+            cached_s = structurer.structure({"sentence": sent, "grouped": empty_grouped})["structured"]
+            struct_cache[sent] = cached_s
+        reqs.append({"sentence": sent, "grouped": empty_grouped, "structured": cached_s})
 
     reqs = prioritizer.prioritize_all(reqs)
-    reqs = corrector.correct_all(reqs)
-    reqs = [arbiter.arbitrate(r, None) for r in reqs]
+
+    # Deduplicate Tier 2 & Tier 3 triage evaluations by (sentence, priority, priority_score)
+    triage_cache: dict[tuple[str, str, float], tuple[str, dict[str, Any], dict[str, Any]]] = {}
+    for r in reqs:
+        key = (r["sentence"], r["priority"], r["priority_score"])
+        hit = triage_cache.get(key)
+        if hit is not None:
+            r["priority"], r["semantic_correction"], r["final_arbitration"] = hit
+        else:
+            corrector.correct(r)
+            arbiter.arbitrate(r, None)
+            triage_cache[key] = (r["priority"], r["semantic_correction"], r["final_arbitration"])
 
     rows: list[dict[str, Any]] = []
     records: list[dict[str, Any]] = []

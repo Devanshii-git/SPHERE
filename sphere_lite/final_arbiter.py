@@ -120,6 +120,15 @@ IMPACT_PATTERNS = [
     re.compile(r"(system[- ]?wide|platform[- ]?wide|global)", re.I),
 ]
 
+_FAIL_FAST_KEYS = (
+    "cannot", "block", "down", "crash", "fail", "offline", "production",
+    "loss", "leak", "breach", "corrupt", "workaround", "broken", "not working",
+    "security", "vulnerab", "exploit", "attack", "unable", "affected", "deadline", "launch", "release",
+)
+_ARB_URG_KEYS = ("immediate", "right away", "as soon", "urgent", "asap", "critical", "emergency", "p0", "p1", "before", "by", "time", "complain", "escalat")
+_ARB_IMP_KEYS = ("all users", "every", "entire", "whole", "facing", "thousand", "million", "hundred", "traffic", "load", "scale", "wide", "global")
+_ARB_COSM_KEYS = ("color", "colour", "font", "icon", "logo", "theme", "spacing", "padding", "margin", "layout", "tooltip", "placeholder", "label", "mode", "cosmetic", "visual", "aesthetic", "look", "typo", "spelling", "grammar")
+
 
 class FinalPriorityArbiter:
     """
@@ -324,9 +333,10 @@ class FinalPriorityArbiter:
         ner_features = [f.lower() for f in grouped.get("FEATURE", [])]
         ner_actions = [a.lower() for a in grouped.get("ACTION", [])]
 
-        searchable = " ".join(
-            [sentence_lower, feature, action]
-            + all_features + ner_features + ner_actions
+        searchable = (
+            sentence_lower
+            if not (feature or action or all_features or ner_features or ner_actions)
+            else " ".join([sentence_lower, feature, action] + all_features + ner_features + ner_actions)
         )
 
         matched = [cf for cf in CRITICAL_FEATURES if cf in searchable]
@@ -340,7 +350,9 @@ class FinalPriorityArbiter:
 
     @staticmethod
     def _assess_failure(sentence: str) -> tuple[float, list[str]]:
-        """Detect failure, blocking, or system-down scenarios."""
+        sl = sentence.lower()
+        if not any(k in sl for k in _FAIL_FAST_KEYS):
+            return 0.0, []
         for pattern in FAILURE_PATTERNS:
             match = pattern.search(sentence)
             if match:
@@ -352,7 +364,9 @@ class FinalPriorityArbiter:
 
     @staticmethod
     def _assess_urgency(sentence: str) -> tuple[float, list[str]]:
-        """Detect explicit urgency or time pressure."""
+        sl = sentence.lower()
+        if not any(k in sl for k in _ARB_URG_KEYS):
+            return 0.0, []
         for pattern in URGENCY_PATTERNS:
             match = pattern.search(sentence)
             if match:
@@ -391,7 +405,9 @@ class FinalPriorityArbiter:
 
     @staticmethod
     def _assess_impact(sentence: str) -> tuple[float, list[str]]:
-        """Detect signals indicating broad user or system impact."""
+        sl = sentence.lower()
+        if not any(k in sl for k in _ARB_IMP_KEYS):
+            return 0.0, []
         for pattern in IMPACT_PATTERNS:
             match = pattern.search(sentence)
             if match:
@@ -403,7 +419,9 @@ class FinalPriorityArbiter:
 
     @staticmethod
     def _assess_cosmetic(sentence: str) -> tuple[float, list[str], bool]:
-        """Detect cosmetic/trivial UI changes that should be LOW."""
+        sl = sentence.lower()
+        if not any(k in sl for k in _ARB_COSM_KEYS):
+            return 0.0, [], False
         for pattern in COSMETIC_PATTERNS:
             match = pattern.search(sentence)
             if match:

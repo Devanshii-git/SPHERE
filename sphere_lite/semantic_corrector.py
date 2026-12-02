@@ -84,6 +84,14 @@ BROAD_IMPACT_PHRASES = [
     re.compile(r"(high\s+traffic|heavy\s+congestion|major\s+bottleneck)", re.I),
 ]
 
+_URG_FAST_KEYS = (
+    "fatal", "deadly", "lethal", "risk", "danger", "before", "by", "water", "air",
+    "health", "safety", "citizen", "resident", "structural", "mechanical", "system",
+    "life", "severe", "extreme", "immediate", "right away", "as soon", "people", "community",
+)
+_COSM_FAST_KEYS = ("paint", "color", "colour", "aesthetic", "plant", "add", "rename", "relabel", "cosmetic", "visual", "beautif")
+_IMP_FAST_KEYS = ("all", "every", "entire", "whole", "facing", "thousand", "million", "hundred", "traffic", "congestion", "bottleneck")
+
 
 class SemanticPriorityCorrector:
     """
@@ -237,8 +245,10 @@ class SemanticPriorityCorrector:
         metric = " ".join([m.lower() for m in structured.get("metrics", [])])
         ner_features = [f.lower() for f in grouped.get("INFRASTRUCTURE", [])]
 
-        searchable = " ".join(
-            [sentence_lower, infra, metric] + ner_features
+        searchable = (
+            sentence_lower
+            if not (structured.get("infrastructures") or structured.get("metrics") or grouped.get("INFRASTRUCTURE"))
+            else " ".join([sentence_lower, infra, metric] + ner_features)
         )
 
         matched = [cf for cf in CORE_FEATURES if cf in searchable]
@@ -253,10 +263,9 @@ class SemanticPriorityCorrector:
 
     @staticmethod
     def _check_semantic_urgency(sentence: str) -> tuple[float, list[str]]:
-        """
-        Detect implied urgency through semantic patterns, not just
-        explicit keyword matching.
-        """
+        sl = sentence.lower()
+        if not any(k in sl for k in _URG_FAST_KEYS):
+            return 0.0, []
         score = 0.0
         reasons = []
 
@@ -309,6 +318,9 @@ class SemanticPriorityCorrector:
     @staticmethod
     def _check_user_impact(sentence: str) -> tuple[float, list[str]]:
         """Check for signals indicating broad user/business impact."""
+        sl = sentence.lower()
+        if not any(k in sl for k in _IMP_FAST_KEYS):
+            return 0.0, []
         score = 0.0
         reasons = []
 
@@ -326,10 +338,9 @@ class SemanticPriorityCorrector:
 
     @staticmethod
     def _check_cosmetic(sentence: str) -> tuple[float, list[str]]:
-        """
-        Detect cosmetic/minor UI changes that should pull priority DOWN,
-        preventing false HIGH assignments for trivial requests.
-        """
+        sl = sentence.lower()
+        if not any(k in sl for k in _COSM_FAST_KEYS):
+            return 0.0, []
         score = 0.0
         reasons = []
 
