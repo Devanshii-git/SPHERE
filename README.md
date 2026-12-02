@@ -243,11 +243,8 @@ SPHERE/
 │   ├── sphere_logo.png                 # SPHERE project emblem & wordmark
 │   ├── graphical_abstract.png          # End-to-end pipeline graphical abstract
 │   └── system_architecture.png         # Layered system architecture diagram
-├── data/
-│   └── sphere_clusters.json.gz         # Pre-processed 10,691-cluster EU consultation dataset (2.0 MB)
 ├── .streamlit/config.toml              # Clean theme & telemetry-disabled browser config
 ├── requirements.txt                    # Streamlit Cloud Python dependencies
-├── Dockerfile                          # Reproducible container deployment
 ├── Documents & PPT/                    # Final Capstone Report PDF, Plagiarism Report, Diagrams
 ├── Copuright & Research Paper/         # Research manuscript, architecture & gap docs
 ├── Research Papers/                    # 18 reference scholarly PDFs cited as [1]–[18]
@@ -272,13 +269,8 @@ streamlit run app.py
 1. **Page 1 (`Upload Dataset`):** Upload any **`.csv`** or **`.json`** consultation dataset (or upload `mockData.json`), then click **Process Dataset**.
 2. **Page 2 (`Structured Data`):** Filter by `Domain` and `Priority`, inspect structured rows and JSON preview, and export **Download JSON** or **Download CSV**.
 
-#### Deploy Online (`share.streamlit.io` or Docker)
+#### Deploy Online (`share.streamlit.io`)
 * **Streamlit Community Cloud:** Push this repo to GitHub (`ShivangMangal/SPHERE`, `main`), open [share.streamlit.io](https://share.streamlit.io/), set **Main file path** to `app.py`, and click **Deploy**.
-* **Docker:**
-  ```bash
-  docker build -t sphere-app .
-  docker run -p 8501:8501 sphere-app
-  ```
 
 <details>
 <summary><b>More Run Options: React/Electron Frontend, Full ML Pipeline, Model Evaluation & Spring Boot API</b></summary>
