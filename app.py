@@ -529,7 +529,7 @@ def render_uploaded_results() -> None:
             st.rerun()
     with top_r2:
         st.download_button(
-            "⬇ Download Structured JSON",
+            "⬇ Download JSON",
             data=json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8"),
             file_name="sphere_analyzed_requirements.json",
             mime="application/json",
@@ -624,25 +624,27 @@ def render_corpus_results(df_clusters: pd.DataFrame, df_reqs: pd.DataFrame) -> N
         [
             "🔍 Cluster Explorer (10,691)",
             "📊 Overview & Benchmarks",
-            "🏗️ Pipeline & Hardware Specs",
+            "🏗️ Pipeline & Specs",
         ]
     )
 
     with tab_exp:
-        f1, f2, f3, f4 = st.columns([1.4, 1.2, 1.2, 1.0])
+        f1, f2 = st.columns(2)
         with f1:
             q = st.text_input(
-                "Keyword or Cluster ID (e.g., REQ-528, Drinking Water, 10 dB)",
+                "Keyword or Cluster ID (e.g., REQ-528, Drinking Water)",
                 value="",
                 placeholder="Search summaries or requirement text...",
             ).strip()
         with f2:
-            sel_prio = st.multiselect("Priority Tier", ["HIGH", "MEDIUM", "LOW"], default=["HIGH", "MEDIUM", "LOW"])
+            sel_kind = st.selectbox("Cluster Structure", ["All", "Multi-Member", "Singleton"])
+
+        f3, f4 = st.columns(2)
         with f3:
+            sel_prio = st.multiselect("Priority Tier", ["HIGH", "MEDIUM", "LOW"], default=["HIGH", "MEDIUM", "LOW"])
+        with f4:
             all_domains = sorted(df_clusters["primary_domain"].unique().tolist())
             sel_dom = st.multiselect("Primary Civil Domain", all_domains, default=all_domains)
-        with f4:
-            sel_kind = st.selectbox("Cluster Structure", ["All", "Multi-Member", "Singleton"])
 
         min_sil = st.slider("Minimum Silhouette Score", 0.0, 0.55, 0.0, step=0.05)
 
@@ -669,9 +671,10 @@ def render_corpus_results(df_clusters: pd.DataFrame, df_reqs: pd.DataFrame) -> N
         filtered["_rank"] = filtered["priority"].map(prio_rank).fillna(3)
         filtered = filtered.sort_values(by=["_rank", "size", "silhouette_score"], ascending=[True, False, False])
 
-        m1, m2, m3, m4 = st.columns([1.3, 1.3, 1.7, 1.7])
+        m1, m2 = st.columns(2)
         m1.metric("Matching Clusters", f"{len(filtered):,}")
         m2.metric("Matching Requirements", f"{int(filtered['size'].sum()):,}")
+
         export_cols = ["group_id", "priority", "primary_domain", "size", "silhouette_score", "max_confidence", "summary"]
         filtered_json_payload = {
             "metadata": {
@@ -692,16 +695,17 @@ def render_corpus_results(df_clusters: pd.DataFrame, df_reqs: pd.DataFrame) -> N
                 for _, row in filtered.iterrows()
             ],
         }
-        m3.download_button(
-            "⬇ Download Structured JSON",
+        d1, d2 = st.columns(2)
+        d1.download_button(
+            "⬇ Download JSON",
             data=json.dumps(filtered_json_payload, indent=2, ensure_ascii=False).encode("utf-8"),
             file_name="sphere_filtered_clusters.json",
             mime="application/json",
             type="primary",
             use_container_width=True,
         )
-        m4.download_button(
-            "⬇ Download Filtered CSV",
+        d2.download_button(
+            "⬇ Download CSV",
             data=filtered[export_cols].to_csv(index=False).encode("utf-8"),
             file_name="sphere_filtered_clusters.csv",
             mime="text/csv",
