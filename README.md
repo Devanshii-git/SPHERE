@@ -41,7 +41,23 @@
 
 ---
 
+## Graphical Abstract
+
+<div align="center">
+  <img src="assets/graphical_abstract.png" alt="SPHERE Graphical Abstract" width="900" />
+  <br />
+  <em>SPHERE end-to-end local-first pipeline transforming unstructured EU consultation prose into prioritized civil deliverables.</em>
+</div>
+
+---
+
 ## Interactive Pipeline Architecture
+
+<div align="center">
+  <img src="assets/system_architecture.png" alt="SPHERE System Architecture" width="900" />
+  <br />
+  <em>Layered architecture across Streamlit/React delivery, ingestion, the 8-phase Python NLP engine, and local model artifacts.</em>
+</div>
 
 ```mermaid
 flowchart LR
@@ -188,7 +204,9 @@ SPHERE/
 ├── app.py                              # Two-page Streamlit UI (CSV/JSON upload -> structured output & export)
 ├── sphere_lite/                        # Zero-GPU pure-Python domain structurer & 3-tier priority cascade
 ├── assets/
-│   └── sphere_logo.png                 # SPHERE project emblem & wordmark
+│   ├── sphere_logo.png                 # SPHERE project emblem & wordmark
+│   ├── graphical_abstract.png          # End-to-end pipeline graphical abstract
+│   └── system_architecture.png         # Layered system architecture diagram
 ├── data/
 │   └── sphere_clusters.json.gz         # Pre-processed 10,691-cluster EU consultation dataset (2.0 MB)
 ├── .streamlit/config.toml              # Clean theme & telemetry-disabled browser config
