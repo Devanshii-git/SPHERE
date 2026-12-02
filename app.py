@@ -32,11 +32,68 @@ st.set_page_config(
 st.markdown(
     """
     <style>
+        .stApp {
+            background: linear-gradient(180deg, #F0F7FF 0%, #F8FAFC 38%, #F0FDF4 100%);
+        }
         .block-container, .stMainBlockContainer {
             padding-top: 3.5rem;
             padding-bottom: 2.5rem;
             max-width: 960px;
         }
+        .accent-bar {
+            height: 5px;
+            width: 100%;
+            border-radius: 999px;
+            background: linear-gradient(90deg, #1E3A8A 0%, #2563EB 45%, #059669 100%);
+            margin-bottom: 1.1rem;
+        }
+        .upload-card {
+            background: #FFFFFF;
+            border: 1px solid #CBD5E1;
+            border-top: 4px solid #2563EB;
+            border-radius: 14px;
+            padding: 1.25rem 1.4rem 0.6rem 1.4rem;
+            box-shadow: 0 6px 20px rgba(30, 58, 138, 0.06);
+            margin-bottom: 0.75rem;
+        }
+        [data-testid="stFileUploaderDropzone"] {
+            background: linear-gradient(135deg, #EFF6FF 0%, #ECFDF5 100%);
+            border: 2px dashed #3B82F6;
+            border-radius: 12px;
+        }
+        [data-testid="stFileUploaderDropzone"]:hover {
+            border-color: #059669;
+            background: linear-gradient(135deg, #DBEAFE 0%, #D1FAE5 100%);
+        }
+        button[kind="primary"] {
+            background: linear-gradient(135deg, #1E3A8A 0%, #059669 100%) !important;
+            border: none !important;
+            color: #FFFFFF !important;
+            font-weight: 600 !important;
+            box-shadow: 0 3px 10px rgba(30, 58, 138, 0.22) !important;
+        }
+        button[kind="primary"]:hover {
+            filter: brightness(1.06);
+        }
+        button[kind="primary"]:disabled {
+            background: #CBD5E1 !important;
+            color: #64748B !important;
+            box-shadow: none !important;
+        }
+        .kpi-card {
+            background: #FFFFFF;
+            border: 1px solid #E2E8F0;
+            border-radius: 12px;
+            padding: 0.85rem 1.1rem;
+            box-shadow: 0 3px 10px rgba(15, 23, 42, 0.04);
+        }
+        .kpi-blue { border-top: 4px solid #2563EB; background: linear-gradient(180deg, #EFF6FF 0%, #FFFFFF 45%); }
+        .kpi-red  { border-top: 4px solid #DC2626; background: linear-gradient(180deg, #FEF2F2 0%, #FFFFFF 45%); }
+        .kpi-green { border-top: 4px solid #059669; background: linear-gradient(180deg, #ECFDF5 0%, #FFFFFF 45%); }
+        .kpi-label { font-size: 0.75rem; font-weight: 600; color: #64748B; text-transform: uppercase; letter-spacing: 0.05em; }
+        .kpi-val-blue { font-size: 1.65rem; font-weight: 800; color: #1E3A8A; margin-top: 0.15rem; }
+        .kpi-val-red  { font-size: 1.65rem; font-weight: 800; color: #B91C1C; margin-top: 0.15rem; }
+        .kpi-val-green { font-size: 1.45rem; font-weight: 800; color: #047857; margin-top: 0.2rem; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -242,13 +299,34 @@ def process_uploaded_file(uploaded_file) -> tuple[pd.DataFrame, dict[str, Any]]:
     return pd.DataFrame(rows), payload
 
 
+def _style_priority(val: Any) -> str:
+    colors = {
+        "HIGH": "background-color: #FEE2E2; color: #991B1B; font-weight: 700;",
+        "MEDIUM": "background-color: #FEF3C7; color: #92400E; font-weight: 600;",
+        "LOW": "background-color: #E2E8F0; color: #334155;",
+    }
+    return colors.get(str(val), "")
+
+
+def _style_domain(val: Any) -> str:
+    colors = {
+        "Environmental": "background-color: #DCFCE7; color: #166534; font-weight: 600;",
+        "Sustainability": "background-color: #CCFBF1; color: #115E59; font-weight: 600;",
+        "Public Health": "background-color: #FEF3C7; color: #92400E; font-weight: 600;",
+        "Transportation & Mobility": "background-color: #EDE9FE; color: #5B21B6; font-weight: 600;",
+        "General Urban Planning": "background-color: #DBEAFE; color: #1E40AF; font-weight: 600;",
+    }
+    return colors.get(str(val), "")
+
+
 def render_upload_page() -> None:
+    st.markdown('<div class="accent-bar"></div>', unsafe_allow_html=True)
     if LOGO_PATH.exists():
-        st.image(str(LOGO_PATH), width=260)
+        st.image(str(LOGO_PATH), width=270)
     else:
         st.title("SPHERE")
 
-    st.subheader("Upload Dataset")
+    st.markdown('<div class="upload-card"><h3 style="margin:0;color:#1E3A8A;">Upload Dataset</h3></div>', unsafe_allow_html=True)
     uploaded_file = st.file_uploader(
         "Upload CSV or JSON file",
         type=["csv", "json"],
@@ -269,9 +347,10 @@ def render_results_page() -> None:
     payload: dict[str, Any] = st.session_state.get("structured_json", {})
     file_name: str = st.session_state.get("file_name", "dataset")
 
+    st.markdown('<div class="accent-bar"></div>', unsafe_allow_html=True)
     if LOGO_PATH.exists():
-        st.image(str(LOGO_PATH), width=200)
-    st.subheader(f"Structured Data — {file_name}")
+        st.image(str(LOGO_PATH), width=210)
+    st.markdown(f'<h3 style="margin-top:0.2rem;color:#0F172A;">Structured Data — <span style="color:#1E3A8A;">{file_name}</span></h3>', unsafe_allow_html=True)
 
     c1, c2, c3 = st.columns(3)
     with c1:
@@ -302,10 +381,27 @@ def render_results_page() -> None:
         return
 
     m1, m2, m3 = st.columns(3)
-    m1.metric("Total Requirements", f"{len(df_res):,}")
-    m2.metric("HIGH Priority", f"{int((df_res['Priority'] == 'HIGH').sum()):,}")
-    m3.metric("Top Domain", str(df_res["Domain"].mode().iloc[0]))
+    total_cnt = f"{len(df_res):,}"
+    high_cnt = f"{int((df_res['Priority'] == 'HIGH').sum()):,}"
+    top_dom = str(df_res["Domain"].mode().iloc[0])
 
+    m1.markdown(
+        f'<div class="kpi-card kpi-blue"><div class="kpi-label">Total Requirements</div>'
+        f'<div class="kpi-val-blue">{total_cnt}</div></div>',
+        unsafe_allow_html=True,
+    )
+    m2.markdown(
+        f'<div class="kpi-card kpi-red"><div class="kpi-label">HIGH Priority</div>'
+        f'<div class="kpi-val-red">{high_cnt}</div></div>',
+        unsafe_allow_html=True,
+    )
+    m3.markdown(
+        f'<div class="kpi-card kpi-green"><div class="kpi-label">Top Domain</div>'
+        f'<div class="kpi-val-green">{top_dom}</div></div>',
+        unsafe_allow_html=True,
+    )
+
+    st.markdown("")
     f1, f2 = st.columns(2)
     with f1:
         doms = ["All"] + sorted(df_res["Domain"].unique().tolist())
@@ -320,7 +416,11 @@ def render_results_page() -> None:
     if sel_prio != "All":
         view_df = view_df[view_df["Priority"] == sel_prio]
 
-    st.dataframe(view_df, width="stretch", hide_index=True)
+    if len(view_df) <= 5000:
+        styled = view_df.style.map(_style_priority, subset=["Priority"]).map(_style_domain, subset=["Domain"])
+        st.dataframe(styled, width="stretch", hide_index=True)
+    else:
+        st.dataframe(view_df, width="stretch", hide_index=True)
 
     with st.expander("JSON Preview"):
         preview_payload = {
