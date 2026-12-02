@@ -24,6 +24,8 @@ from sphere_lite.semantic_corrector import SemanticPriorityCorrector
 from sphere_lite.structurer import RequirementStructurer
 
 ROOT_DIR = Path(__file__).resolve().parent
+ASSETS_DIR = ROOT_DIR / "assets"
+LOGO_PATH = ASSETS_DIR / "sphere_logo.png"
 COMPRESSED_DATA_PATH = ROOT_DIR / "data" / "sphere_clusters.json.gz"
 RAW_MOCKDATA_PATH = ROOT_DIR / "SPHERE_Codebase" / "Frontend" / "src" / "utils" / "mockData.json"
 MODEL_DIR = ROOT_DIR / "SPHERE_Codebase" / "Model"
@@ -206,9 +208,81 @@ def load_local_neural_models():
     return cls_model, ner_model
 
 
+def extract_text_from_upload(uploaded_file) -> tuple[str, str]:
+    """Extract normalized text from uploaded .txt, .csv, or .json consultation files."""
+    name = uploaded_file.name.lower()
+    raw_bytes = uploaded_file.getvalue()
+
+    if name.endswith(".txt"):
+        return raw_bytes.decode("utf-8", errors="ignore"), "TXT"
+
+    if name.endswith(".csv"):
+        import io
+
+        df_up = pd.read_csv(io.BytesIO(raw_bytes))
+        preferred_cols = [
+            "Requirement_Text",
+            "requirement_text",
+            "text",
+            "sentence",
+            "comment",
+            "comments",
+            "description",
+            "body",
+            "feedback",
+            "message",
+            "title",
+        ]
+        chosen = [c for c in preferred_cols if c in df_up.columns]
+        if not chosen:
+            chosen = [c for c in df_up.columns if df_up[c].dtype == object][:2]
+        if not chosen:
+            chosen = list(df_up.columns[:1])
+        texts: list[str] = []
+        for c in chosen:
+            texts.extend(df_up[c].dropna().astype(str).tolist())
+        return "\n".join(texts[:500]), f"CSV ({len(df_up):,} rows, cols: {', '.join(chosen)})"
+
+    if name.endswith(".json"):
+        preprocessor = JSONPreprocessor()
+        parsed = json.loads(raw_bytes.decode("utf-8", errors="ignore"))
+        text_out = preprocessor.parse_to_text(parsed)
+        if not text_out.strip():
+            # Fallback recursive extraction for nested dicts under keys like "comments" or custom schemas
+            collected: list[str] = []
+            preferred_json_keys = {
+                "sentence", "requirement_text", "text", "description", "summary",
+                "comment", "body", "message", "feedback", "title", "content",
+            }
+
+            def _walk(obj: Any) -> None:
+                if isinstance(obj, dict):
+                    for k, v in obj.items():
+                        if isinstance(v, str) and (k.lower() in preferred_json_keys or len(v.split()) >= 4):
+                            collected.append(v)
+                        else:
+                            _walk(v)
+                elif isinstance(obj, list):
+                    for item in obj:
+                        if isinstance(item, str) and len(item.split()) >= 3:
+                            collected.append(item)
+                        else:
+                            _walk(item)
+
+            _walk(parsed)
+            text_out = " ".join(
+                t if t.rstrip().endswith((".", "!", "?")) else t.rstrip() + "."
+                for t in (preprocessor._clean_text(c) for c in collected)
+                if t
+            )
+        return text_out, "JSON"
+
+    return raw_bytes.decode("utf-8", errors="ignore"), "Text"
+
+
 def analyze_custom_text(
     raw_text: str, conf_threshold: float = 0.50, use_local_neural: bool = False
-) -> pd.DataFrame:
+) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Run SPHERE sentence splitting, structuring, and 3-tier prioritization on custom text."""
     preprocessor, structurer, prioritizer, corrector, arbiter = get_rule_pipeline()
 
@@ -217,7 +291,7 @@ def analyze_custom_text(
         cleaned += "."
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", cleaned) if len(s.strip()) > 3]
     if not sentences:
-        return pd.DataFrame()
+        return pd.DataFrame(), {"metadata": {"total_sentences": 0}, "requirements": []}
 
     # Optional neural screening + NER when local weights exist and user requests them
     cls_labels = ["Rule-Mode"] * len(sentences)
@@ -258,6 +332,7 @@ def analyze_custom_text(
     reqs = arbiter.arbitrate_all(reqs)
 
     rows = []
+    structured_records = []
     for idx, r in enumerate(reqs, 1):
         tier1 = "; ".join(r.get("priority_reasons", []))
         tier2 = "; ".join(r.get("semantic_correction", {}).get("reason", []))
@@ -266,6 +341,7 @@ def analyze_custom_text(
         ent_summary = ", ".join(
             f"{k}: {v}" for k, v in ents.items() if v
         ) or "—"
+        domain_val = r.get("structured", {}).get("requirement_type", "General Urban Planning")
         rows.append(
             {
                 "#": idx,
@@ -275,14 +351,46 @@ def analyze_custom_text(
                     if r["screening_confidence"] is not None
                     else "Bypassed (Triage Active)"
                 ),
-                "Civil Domain": r.get("structured", {}).get("requirement_type", "General Urban Planning"),
+                "Civil Domain": domain_val,
                 "Final Priority": r.get("priority", "LOW"),
                 "Tier 1 Score": r.get("priority_score", 0),
                 "Extracted Entities": ent_summary,
                 "Audit Rationale": f"Tier 1: {tier1} | Tier 2: {tier2} | Tier 3: {tier3}",
             }
         )
-    return pd.DataFrame(rows)
+        structured_records.append(
+            {
+                "id": f"REQ-LIVE-{idx:03d}",
+                "sentence": r["sentence"],
+                "screening": {
+                    "label": r.get("screening_label"),
+                    "confidence": r.get("screening_confidence"),
+                },
+                "domain": domain_val,
+                "structured": r.get("structured", {}),
+                "entities": ents,
+                "priority": r.get("priority", "LOW"),
+                "priority_score": r.get("priority_score", 0),
+                "priority_reasons": r.get("priority_reasons", []),
+                "semantic_correction": r.get("semantic_correction", {}),
+                "final_arbitration": r.get("final_arbitration", {}),
+            }
+        )
+
+    prio_counts = {
+        tier: sum(1 for rec in structured_records if rec["priority"] == tier)
+        for tier in ("HIGH", "MEDIUM", "LOW")
+    }
+    json_payload = {
+        "metadata": {
+            "engine": "SPHERE",
+            "mode": "Full Local Neural + 3-Tier Cascade" if use_local_neural else "Lightweight 3-Tier Rule Cascade",
+            "total_requirements": len(structured_records),
+            "priority_distribution": prio_counts,
+        },
+        "requirements": structured_records,
+    }
+    return pd.DataFrame(rows), json_payload
 
 
 def badge_html(label: str, kind: str) -> str:
@@ -305,7 +413,10 @@ def main() -> None:
 
     # ── Sidebar ───────────────────────────────────────────────────────────────
     with st.sidebar:
-        st.title("🌍 SPHERE")
+        if LOGO_PATH.exists():
+            st.image(str(LOGO_PATH), use_container_width=True)
+        else:
+            st.title("🌍 SPHERE")
         st.caption(
             "Stakeholder Prioritization & Holistic Environmental Requirements Engine"
         )
@@ -515,7 +626,7 @@ def main() -> None:
             by=["_rank", "size", "silhouette_score"], ascending=[True, False, False]
         )
 
-        m1, m2, m3 = st.columns([2, 2, 2])
+        m1, m2, m3, m4 = st.columns([1.4, 1.4, 1.6, 1.6])
         m1.metric("Matching Clusters", f"{len(filtered):,}")
         m2.metric("Matching Requirements", f"{int(filtered['size'].sum()):,}")
         export_cols = ["group_id", "priority", "primary_domain", "size", "silhouette_score", "max_confidence", "summary"]
@@ -524,6 +635,38 @@ def main() -> None:
             data=filtered[export_cols].to_csv(index=False).encode("utf-8"),
             file_name="sphere_filtered_clusters.csv",
             mime="text/csv",
+            use_container_width=True,
+        )
+        filtered_json_payload = {
+            "metadata": {
+                "exported_clusters": len(filtered),
+                "exported_requirements": int(filtered["size"].sum()),
+                "filters": {
+                    "priorities": sel_prio,
+                    "domains": sel_dom,
+                    "cluster_kind": sel_kind,
+                    "min_silhouette": min_sil,
+                    "query": q,
+                },
+            },
+            "requirement_groups": [
+                {
+                    "group_id": row["group_id"],
+                    "group_name": row["group_name"],
+                    "priority": row["priority"],
+                    "primary_domain": row["primary_domain"],
+                    "silhouette_score": row["silhouette_score"],
+                    "summary": row["summary"],
+                    "requirements": row["raw_requirements"],
+                }
+                for _, row in filtered.iterrows()
+            ],
+        }
+        m4.download_button(
+            "Download Structured JSON",
+            data=json.dumps(filtered_json_payload, indent=2, ensure_ascii=False).encode("utf-8"),
+            file_name="sphere_filtered_clusters.json",
+            mime="application/json",
             use_container_width=True,
         )
 
@@ -564,17 +707,27 @@ def main() -> None:
     with tab3:
         st.subheader("Live Civil Consultation Analyzer")
         st.markdown(
-            "Test the SPHERE pipeline on new stakeholder text. Five-domain mapping and the "
-            "**3-tier priority cascade** run everywhere in milliseconds; local workstations with "
-            "saved weights can also toggle DistilBERT + spaCy BERT NER."
+            "Upload a consultation file (`.txt`, `.csv`, `.json`) or paste stakeholder text below. "
+            "Five-domain mapping and the **3-tier priority cascade** execute instantaneously everywhere; "
+            "local workstations with saved weights can also enable DistilBERT + spaCy BERT NER."
         )
 
-        preset = st.selectbox("Load Sample Consultation Text", list(SAMPLE_CONSULTATIONS.keys()))
-        user_text = st.text_area(
-            "Citizen or Stakeholder Consultation Feedback",
-            value=SAMPLE_CONSULTATIONS[preset],
-            height=135,
+        uploaded_file = st.file_uploader(
+            "Upload Consultation File (.txt, .csv, .json)",
+            type=["txt", "csv", "json"],
+            help="Supports raw text files, CSV tables (e.g., Requirement_Text/text/comment columns), or JSON consultation payloads.",
         )
+
+        if uploaded_file is not None:
+            user_text, src_info = extract_text_from_upload(uploaded_file)
+            st.success(f"Loaded `{uploaded_file.name}` ({src_info}) — ready to analyze & export.")
+        else:
+            preset = st.selectbox("Or Load Sample Consultation Text", list(SAMPLE_CONSULTATIONS.keys()))
+            user_text = st.text_area(
+                "Citizen or Stakeholder Consultation Feedback",
+                value=SAMPLE_CONSULTATIONS[preset],
+                height=135,
+            )
 
         c_opt1, c_opt2, c_opt3 = st.columns([1.4, 1.4, 1.2])
         with c_opt1:
@@ -590,9 +743,9 @@ def main() -> None:
             run_btn = st.button("Analyze Requirements", type="primary", use_container_width=True)
 
         if run_btn or user_text.strip():
-            res_df = analyze_custom_text(user_text, conf_threshold=tau, use_local_neural=use_neural)
+            res_df, json_payload = analyze_custom_text(user_text, conf_threshold=tau, use_local_neural=use_neural)
             if res_df.empty:
-                st.info("Enter one or more complete sentences to analyze.")
+                st.info("Upload a file or enter one or more complete sentences to analyze.")
             else:
                 r1, r2, r3 = st.columns(3)
                 r1.metric("Segmented Sentences", len(res_df))
@@ -602,6 +755,24 @@ def main() -> None:
                     res_df["Civil Domain"].mode().iloc[0] if not res_df.empty else "—",
                 )
                 st.dataframe(res_df, use_container_width=True, hide_index=True)
+
+                dl1, dl2 = st.columns(2)
+                dl1.download_button(
+                    "Download Structured JSON",
+                    data=json.dumps(json_payload, indent=2, ensure_ascii=False).encode("utf-8"),
+                    file_name="sphere_analyzed_requirements.json",
+                    mime="application/json",
+                    use_container_width=True,
+                )
+                dl2.download_button(
+                    "Download Analyzed CSV",
+                    data=res_df.to_csv(index=False).encode("utf-8"),
+                    file_name="sphere_analyzed_requirements.csv",
+                    mime="text/csv",
+                    use_container_width=True,
+                )
+                with st.expander("Preview Structured JSON Output"):
+                    st.json(json_payload)
 
     # ── TAB 4: PIPELINE & HARDWARE ────────────────────────────────────────────
     with tab4:
