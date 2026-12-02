@@ -76,7 +76,8 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-        .block-container { padding-top: 1.5rem; padding-bottom: 2.2rem; }
+        .block-container { padding-top: 3.75rem; padding-bottom: 2.2rem; }
+        .stMainBlockContainer { padding-top: 3.75rem; }
         .hero-box {
             background: linear-gradient(135deg, #F8FAFC 0%, #EFF6FF 55%, #ECFDF5 100%);
             border: 1px solid #E2E8F0;
@@ -519,10 +520,9 @@ def render_uploaded_results() -> None:
     payload: dict[str, Any] = st.session_state.get("uploaded_json", {})
     src_label: str = st.session_state.get("uploaded_source", "Uploaded Dataset")
 
-    top_l, top_r1, top_r2, top_r3 = st.columns([2.2, 1.0, 1.3, 1.1])
-    with top_l:
-        st.title("Structured Requirements Output")
-        st.caption(f"Source: **{src_label}** · Mode: `{payload.get('metadata', {}).get('mode', '')}`")
+    st.title("Structured Requirements Output")
+    st.caption(f"Source: **{src_label}** · Mode: `{payload.get('metadata', {}).get('mode', '')}`")
+    top_r1, top_r2, top_r3 = st.columns([1.1, 1.4, 1.1])
     with top_r1:
         if st.button("⬅ New Upload", use_container_width=True):
             st.session_state["_pending_page"] = "upload"
@@ -544,6 +544,7 @@ def render_uploaded_results() -> None:
             mime="text/csv",
             use_container_width=True,
         )
+    st.markdown("")
 
     if res_df.empty:
         st.warning("No sentences were extracted from the submitted input.")
@@ -613,14 +614,11 @@ def render_uploaded_results() -> None:
 
 def render_corpus_results(df_clusters: pd.DataFrame, df_reqs: pd.DataFrame) -> None:
     """Page 2B: Structured explorer & benchmarks over the 10,691-cluster EU consultation dataset."""
-    h1, h2 = st.columns([3.5, 1.1])
-    with h1:
-        st.title("SPHERE Structured Requirements Dashboard")
-        st.caption("10,000 EU Consultation Submissions · 33,613 Actionable Requirements · 10,691 Semantic Clusters")
-    with h2:
-        if st.button("⬅ Upload New Dataset", use_container_width=True):
-            st.session_state["_pending_page"] = "upload"
-            st.rerun()
+    st.title("SPHERE Structured Requirements Dashboard")
+    st.caption("10,000 EU Consultation Submissions · 33,613 Actionable Requirements · 10,691 Semantic Clusters")
+    if st.button("⬅ Upload New Dataset"):
+        st.session_state["_pending_page"] = "upload"
+        st.rerun()
 
     tab_exp, tab_ov, tab_arch = st.tabs(
         [
