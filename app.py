@@ -485,7 +485,7 @@ def render_upload_page(has_cls: bool, has_ner: bool) -> None:
                 st.session_state["uploaded_df"] = res_df
                 st.session_state["uploaded_json"] = payload
                 st.session_state["uploaded_source"] = src_label
-                st.session_state["page"] = "results"
+                st.session_state["_pending_page"] = "results"
                 st.rerun()
 
     with col_pre:
@@ -503,7 +503,7 @@ def render_upload_page(has_cls: bool, has_ner: bool) -> None:
         )
         if st.button("📊 Open Structured Benchmark Corpus (10,691 Clusters)", use_container_width=True):
             st.session_state["active_mode"] = "corpus"
-            st.session_state["page"] = "results"
+            st.session_state["_pending_page"] = "results"
             st.rerun()
 
         st.divider()
@@ -525,7 +525,7 @@ def render_uploaded_results() -> None:
         st.caption(f"Source: **{src_label}** · Mode: `{payload.get('metadata', {}).get('mode', '')}`")
     with top_r1:
         if st.button("⬅ New Upload", use_container_width=True):
-            st.session_state["page"] = "upload"
+            st.session_state["_pending_page"] = "upload"
             st.rerun()
     with top_r2:
         st.download_button(
@@ -587,7 +587,11 @@ def render_uploaded_results() -> None:
     with tab_cards:
         prio_rank = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
         view_df["_rank"] = view_df["Final Priority"].map(prio_rank).fillna(3)
-        for _, r in view_df.sort_values(by=["_rank", "Score"], ascending=[True, False]).iterrows():
+        sorted_df = view_df.sort_values(by=["_rank", "Score"], ascending=[True, False])
+        max_cards = 100
+        if len(sorted_df) > max_cards:
+            st.caption(f"Showing top {max_cards} cards of {len(sorted_df):,} extracted requirements (all {len(sorted_df):,} are included in Table, JSON, and CSV exports).")
+        for _, r in sorted_df.head(max_cards).iterrows():
             with st.container(border=True):
                 st.markdown(
                     badge_html(r["Final Priority"], r["Final Priority"])
@@ -615,7 +619,7 @@ def render_corpus_results(df_clusters: pd.DataFrame, df_reqs: pd.DataFrame) -> N
         st.caption("10,000 EU Consultation Submissions · 33,613 Actionable Requirements · 10,691 Semantic Clusters")
     with h2:
         if st.button("⬅ Upload New Dataset", use_container_width=True):
-            st.session_state["page"] = "upload"
+            st.session_state["_pending_page"] = "upload"
             st.rerun()
 
     tab_exp, tab_ov, tab_arch = st.tabs(
@@ -815,11 +819,32 @@ def render_corpus_results(df_clusters: pd.DataFrame, df_reqs: pd.DataFrame) -> N
         )
 
 
+def _on_nav_change() -> None:
+    choice = st.session_state.get("workflow_nav", "1. Upload Dataset")
+    st.session_state["page"] = "upload" if choice.startswith("1.") else "results"
+
+
 def main() -> None:
     if "page" not in st.session_state:
         st.session_state["page"] = "upload"
     if "active_mode" not in st.session_state:
         st.session_state["active_mode"] = "corpus"
+
+    # Apply any button-triggered page switch cleanly BEFORE sidebar st.radio instantiation
+    pending = st.session_state.pop("_pending_page", None)
+    if pending in ("upload", "results"):
+        st.session_state["page"] = pending
+        st.session_state["workflow_nav"] = (
+            "1. Upload Dataset"
+            if pending == "upload"
+            else "2. Structured Output & Explorer"
+        )
+    elif "workflow_nav" not in st.session_state:
+        st.session_state["workflow_nav"] = (
+            "1. Upload Dataset"
+            if st.session_state["page"] == "upload"
+            else "2. Structured Output & Explorer"
+        )
 
     has_cls, has_ner = local_neural_available()
 
@@ -838,12 +863,7 @@ def main() -> None:
         st.divider()
 
         nav_options = ["1. Upload Dataset", "2. Structured Output & Explorer"]
-        cur_idx = 0 if st.session_state["page"] == "upload" else 1
-        choice = st.radio("Workflow Step", nav_options, index=cur_idx)
-        target_page = "upload" if choice.startswith("1.") else "results"
-        if target_page != st.session_state["page"]:
-            st.session_state["page"] = target_page
-            st.rerun()
+        st.radio("Workflow Step", nav_options, key="workflow_nav", on_change=_on_nav_change)
 
         st.divider()
         st.markdown("**Runtime Mode**")
