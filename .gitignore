@@ -1,5 +1,8 @@
-# Codebase (Kept locally, excluded from GitHub)
-SPHERE_Codebase/
+# Codebase ML Engine & top-level files (Kept locally; only Frontend & BackEnd pushed)
+SPHERE_Codebase/Model/
+SPHERE_Codebase/.github/
+SPHERE_Codebase/README.md
+SPHERE_Codebase/requirements.txt
 
 # Local documents (Kept locally, excluded from GitHub)
 SPHERE.docx
