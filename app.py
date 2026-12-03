@@ -311,6 +311,57 @@ def process_uploaded_file(uploaded_file) -> tuple[pd.DataFrame, dict[str, Any]]:
     return pd.DataFrame(rows), payload
 
 
+def _build_grouped_view(
+    df_res: pd.DataFrame, payload: dict[str, Any]
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Collapse identical requirement rows into unique rows with an exact Count column."""
+    if df_res.empty:
+        return df_res, payload
+
+    group_cols = ["Domain", "Priority", "Score", "Requirement"]
+    agg_spec: dict[str, tuple[str, str]] = {"ID": ("ID", "first")}
+    if "Group" in df_res.columns:
+        agg_spec["Group"] = ("Group", "first")
+    agg_spec["Count"] = ("Requirement", "size")
+
+    grouped_df = (
+        df_res.groupby(group_cols, sort=False, as_index=False)
+        .agg(**agg_spec)
+        .sort_values(by=["Count", "Score"], ascending=[False, False], kind="mergesort")
+        .reset_index(drop=True)
+    )
+    col_order = (
+        ["ID"]
+        + (["Group"] if "Group" in grouped_df.columns else [])
+        + ["Count", "Domain", "Priority", "Score", "Requirement"]
+    )
+    grouped_df = grouped_df[col_order]
+
+    first_rec: dict[tuple[str, str, Any, str], dict[str, Any]] = {}
+    for rec in payload.get("requirements", []):
+        k = (
+            str(rec.get("domain", "")),
+            str(rec.get("priority", "")),
+            rec.get("priority_score", 0),
+            str(rec.get("sentence", "")),
+        )
+        if k not in first_rec:
+            first_rec[k] = rec
+
+    grouped_records: list[dict[str, Any]] = []
+    for row in grouped_df.itertuples(index=False):
+        k = (str(row.Domain), str(row.Priority), row.Score, str(row.Requirement))
+        base = dict(first_rec.get(k, {}))
+        base["id"] = row.ID
+        base["occurrences"] = int(row.Count)
+        grouped_records.append(base)
+
+    meta = dict(payload.get("metadata", {}))
+    meta["total_requirements"] = len(df_res)
+    meta["unique_requirements"] = len(grouped_records)
+    return grouped_df, {"metadata": meta, "requirements": grouped_records}
+
+
 def _style_priority(val: Any) -> str:
     colors = {
         "HIGH": "background-color: #FEE2E2; color: #991B1B; font-weight: 700;",
@@ -347,22 +398,41 @@ def render_upload_page() -> None:
     if st.button("Process Dataset", type="primary", width="stretch", disabled=uploaded_file is None):
         with st.spinner("Structuring data..."):
             df_res, payload = process_uploaded_file(uploaded_file)
+            grouped_df, grouped_payload = _build_grouped_view(df_res, payload)
         st.session_state["structured_df"] = df_res
         st.session_state["structured_json"] = payload
+        st.session_state["grouped_df"] = grouped_df
+        st.session_state["grouped_json"] = grouped_payload
         st.session_state["file_name"] = uploaded_file.name
         st.session_state["page"] = "results"
         st.rerun()
 
 
 def render_results_page() -> None:
-    df_res: pd.DataFrame = st.session_state.get("structured_df", pd.DataFrame())
-    payload: dict[str, Any] = st.session_state.get("structured_json", {})
+    raw_df: pd.DataFrame = st.session_state.get("structured_df", pd.DataFrame())
+    raw_payload: dict[str, Any] = st.session_state.get("structured_json", {})
     file_name: str = st.session_state.get("file_name", "dataset")
+
+    if "grouped_df" not in st.session_state or "grouped_json" not in st.session_state:
+        grouped_df, grouped_payload = _build_grouped_view(raw_df, raw_payload)
+        st.session_state["grouped_df"] = grouped_df
+        st.session_state["grouped_json"] = grouped_payload
+    else:
+        grouped_df = st.session_state["grouped_df"]
+        grouped_payload = st.session_state["grouped_json"]
 
     st.markdown('<div class="accent-bar"></div>', unsafe_allow_html=True)
     if LOGO_PATH.exists():
         st.image(str(LOGO_PATH), width=210)
     st.markdown(f'<h3 style="margin-top:0.2rem;color:#0F172A;">Structured Data — <span style="color:#1E3A8A;">{file_name}</span></h3>', unsafe_allow_html=True)
+
+    group_dups = st.toggle(
+        "Group identical requirements (show occurrence count)",
+        value=True,
+        help="Combines repeated template sentences into one row with exact Count; uncheck to view every raw submission row.",
+    )
+    active_df = grouped_df if group_dups else raw_df
+    active_payload = grouped_payload if group_dups else raw_payload
 
     c1, c2, c3 = st.columns(3)
     with c1:
@@ -371,9 +441,9 @@ def render_results_page() -> None:
             st.rerun()
     with c2:
         json_str = (
-            json.dumps(payload, indent=2, ensure_ascii=False)
-            if len(df_res) <= 5000
-            else json.dumps(payload, ensure_ascii=False)
+            json.dumps(active_payload, indent=2, ensure_ascii=False)
+            if len(active_df) <= 5000
+            else json.dumps(active_payload, ensure_ascii=False)
         )
         st.download_button(
             "⬇ Download JSON",
@@ -386,30 +456,37 @@ def render_results_page() -> None:
     with c3:
         st.download_button(
             "⬇ Download CSV",
-            data=df_res.to_csv(index=False).encode("utf-8") if not df_res.empty else b"",
+            data=active_df.to_csv(index=False).encode("utf-8") if not active_df.empty else b"",
             file_name="sphere_structured_data.csv",
             mime="text/csv",
             width="stretch",
-            disabled=df_res.empty,
+            disabled=active_df.empty,
         )
 
-    if df_res.empty:
+    if raw_df.empty:
         st.warning("No text requirements found in the uploaded file.")
         return
 
     m1, m2, m3 = st.columns(3)
-    total_cnt = f"{len(df_res):,}"
-    high_cnt = f"{int((df_res['Priority'] == 'HIGH').sum()):,}"
-    top_dom = str(df_res["Domain"].mode().iloc[0])
+    total_raw = len(raw_df)
+    total_unique = len(grouped_df)
+    high_raw = int((raw_df["Priority"] == "HIGH").sum())
+    top_dom = str(raw_df["Domain"].mode().iloc[0])
+
+    total_label = f"{total_raw:,}" + (
+        f' <span style="font-size:0.85rem;font-weight:500;color:#64748B;">({total_unique:,} unique)</span>'
+        if group_dups and total_unique < total_raw
+        else ""
+    )
 
     m1.markdown(
         f'<div class="kpi-card kpi-blue"><div class="kpi-label">Total Requirements</div>'
-        f'<div class="kpi-val-blue">{total_cnt}</div></div>',
+        f'<div class="kpi-val-blue">{total_label}</div></div>',
         unsafe_allow_html=True,
     )
     m2.markdown(
         f'<div class="kpi-card kpi-red"><div class="kpi-label">HIGH Priority</div>'
-        f'<div class="kpi-val-red">{high_cnt}</div></div>',
+        f'<div class="kpi-val-red">{high_raw:,}</div></div>',
         unsafe_allow_html=True,
     )
     m3.markdown(
@@ -421,28 +498,34 @@ def render_results_page() -> None:
     st.markdown("")
     f1, f2 = st.columns(2)
     with f1:
-        doms = ["All"] + sorted(df_res["Domain"].unique().tolist())
+        doms = ["All"] + sorted(active_df["Domain"].unique().tolist())
         sel_dom = st.selectbox("Domain", doms)
     with f2:
         prios = ["All", "HIGH", "MEDIUM", "LOW"]
         sel_prio = st.selectbox("Priority", prios)
 
-    view_df = df_res.copy()
+    view_df = active_df.copy()
     if sel_dom != "All":
         view_df = view_df[view_df["Domain"] == sel_dom]
     if sel_prio != "All":
         view_df = view_df[view_df["Priority"] == sel_prio]
 
+    col_cfg = (
+        {"Count": st.column_config.NumberColumn("Count", format="%d×")}
+        if group_dups and "Count" in view_df.columns
+        else None
+    )
+
     if len(view_df) <= 5000:
         styled = view_df.style.map(_style_priority, subset=["Priority"]).map(_style_domain, subset=["Domain"])
-        st.dataframe(styled, width="stretch", hide_index=True)
+        st.dataframe(styled, width="stretch", hide_index=True, column_config=col_cfg)
     else:
-        st.dataframe(view_df, width="stretch", hide_index=True)
+        st.dataframe(view_df, width="stretch", hide_index=True, column_config=col_cfg)
 
     with st.expander("JSON Preview"):
         preview_payload = {
-            "metadata": payload.get("metadata", {}),
-            "requirements": payload.get("requirements", [])[:25],
+            "metadata": active_payload.get("metadata", {}),
+            "requirements": active_payload.get("requirements", [])[:25],
         }
         st.json(preview_payload)
 
