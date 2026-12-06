@@ -245,11 +245,11 @@ SPHERE/
 │   └── system_architecture.png         # Layered system architecture diagram
 ├── .streamlit/config.toml              # Clean theme & telemetry-disabled browser config
 ├── requirements.txt                    # Streamlit Cloud Python dependencies
-├── Documents & PPT/                    # Final Capstone Report PDF, Plagiarism Report, Diagrams
-├── Copuright & Research Paper/         # Research manuscript, architecture & gap docs
+├── Documents & PPT/                    # Final Capstone Report PDF, Plagiarism Report, SPHERE PPT
+├── Copyright & Research Paper/         # Research manuscript, architecture & gap docs
 ├── Research Papers/                    # 18 reference scholarly PDFs cited as [1]–[18]
 ├── Training Scripts/                   # Fine-tuning scripts for DistilBERT & spaCy NER
-├── SPHERE_Codebase/                    # (Kept locally via .gitignore) Full ML engine, React UI, Spring API
+├── SPHERE_Codebase/                    # Full ML engine, React/Electron UI, Spring Boot API
 └── README.md                           # Project guide & documentation
 ```
 
