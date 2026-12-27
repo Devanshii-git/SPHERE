@@ -52,7 +52,8 @@ class RequirementStructurer:
                 r"\b(carbon|emissions?|co2|ghg|greenhouse\s+gas|pollut\w*|air\s+quality|"
                 r"water\w*|wastewater|sewage|flood\w*|river\w*|marine|ocean\w*|ecosystem\w*|"
                 r"biodiversity|pollinator\w*|wildlife|habitat\w*|soil\w*|forest\w*|nature|"
-                r"climate|microplastic\w*|nitrate\w*|phosphate\w*|ecological)\b"
+                r"climate|microplastic\w*|nitrate\w*|phosphate\w*|ecological|agricultur\w*|"
+                r"farmland|aquaculture|biofuel\w*|animal\s+welfare|pesticide\s+use)\b"
             ),
             "Sustainability": (
                 r"\b(sustainab\w*|renewable\w*|solar|wind\s+(?:power|energy)|green\s+(?:deal|transition|energy|hydrogen)|"
@@ -160,8 +161,8 @@ class RequirementStructurer:
         sentences: list[str],
         current_domains: list[str],
         embedder: Any = None,
-        min_sim: float = 0.22,
-        margin: float = 0.02,
+        min_sim: float = 0.19,
+        margin: float = 0.005,
     ) -> list[str]:
         """
         Use SBERT semantic prototypes on remaining General Urban Planning (DOM-01)

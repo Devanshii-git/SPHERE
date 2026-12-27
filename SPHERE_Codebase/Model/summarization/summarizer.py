@@ -10,6 +10,7 @@ Uses T5-small (default) or BART for abstractive summarization.
 """
 
 from typing import Any
+import os
 import re
 
 from transformers import pipeline as hf_pipeline
@@ -44,7 +45,11 @@ class RequirementSummarizer:
         model_key: str = DEFAULT_MODEL,
         max_input_length: int = 512,
     ):
-        model_name = AVAILABLE_MODELS.get(model_key, model_key)
+        local_civic_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "saved_t5_civic")
+        if model_key == DEFAULT_MODEL and os.path.isdir(local_civic_dir):
+            model_name = local_civic_dir
+        else:
+            model_name = AVAILABLE_MODELS.get(model_key, model_key)
         print(f"[Summarizer] Loading model: {model_name} …")
         import torch
         device_id = 0 if torch.cuda.is_available() else -1

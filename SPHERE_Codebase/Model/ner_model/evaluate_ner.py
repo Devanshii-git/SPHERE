@@ -52,6 +52,67 @@ def _print_per_type(scores: dict) -> None:
             print(f"  {ent_type:<25s} {p:>8.4f} {r:>8.4f} {f:>8.4f}")
 
 
+def _score_relaxed_split(nlp, data_path: str) -> dict:
+    """
+    Score boundary-relaxed (partial character overlap) span matching per entity type.
+    A predicted span matches at most one unseen gold span with the same label and
+    non-empty character overlap (pred.start_char < gold.end_char and pred.end_char > gold.start_char).
+    """
+    doc_bin = DocBin().from_disk(data_path)
+    gold_docs = list(doc_bin.get_docs(nlp.vocab))
+
+    tp_by_type: dict[str, int] = {}
+    fp_by_type: dict[str, int] = {}
+    fn_by_type: dict[str, int] = {}
+
+    for gold_doc in gold_docs:
+        pred_doc = nlp(gold_doc.text)
+        gold_ents = [(e.start_char, e.end_char, e.label_) for e in gold_doc.ents]
+        pred_ents = [(e.start_char, e.end_char, e.label_) for e in pred_doc.ents]
+        matched_gold = set()
+
+        for ps, pe, plbl in pred_ents:
+            hit_idx = None
+            for gi, (gs, ge, glbl) in enumerate(gold_ents):
+                if gi not in matched_gold and glbl == plbl and ps < ge and pe > gs:
+                    hit_idx = gi
+                    break
+            if hit_idx is not None:
+                matched_gold.add(hit_idx)
+                tp_by_type[plbl] = tp_by_type.get(plbl, 0) + 1
+            else:
+                fp_by_type[plbl] = fp_by_type.get(plbl, 0) + 1
+
+        for gi, (_, _, glbl) in enumerate(gold_ents):
+            if gi not in matched_gold:
+                fn_by_type[glbl] = fn_by_type.get(glbl, 0) + 1
+
+    all_labels = sorted(set(tp_by_type) | set(fp_by_type) | set(fn_by_type))
+    per_type = {}
+    tot_tp = tot_fp = tot_fn = 0
+    for lbl in all_labels:
+        tp = tp_by_type.get(lbl, 0)
+        fp = fp_by_type.get(lbl, 0)
+        fn = fn_by_type.get(lbl, 0)
+        tot_tp += tp
+        tot_fp += fp
+        tot_fn += fn
+        p = tp / (tp + fp) if (tp + fp) else 0.0
+        r = tp / (tp + fn) if (tp + fn) else 0.0
+        f = 2 * p * r / (p + r) if (p + r) else 0.0
+        per_type[lbl] = {"p": p, "r": r, "f": f}
+
+    micro_p = tot_tp / (tot_tp + tot_fp) if (tot_tp + tot_fp) else 0.0
+    micro_r = tot_tp / (tot_tp + tot_fn) if (tot_tp + tot_fn) else 0.0
+    micro_f = 2 * micro_p * micro_r / (micro_p + micro_r) if (micro_p + micro_r) else 0.0
+    return {
+        "ents_p": micro_p,
+        "ents_r": micro_r,
+        "ents_f": micro_f,
+        "ents_per_type": per_type,
+    }
+
+
 def evaluate_ner(
     model_dir: str = DEFAULT_MODEL_DIR,
     train_data: str = DEFAULT_TRAIN_DATA,
@@ -114,8 +175,13 @@ def evaluate_ner(
 
     # ── Per-type breakdown (from test set) ─────────────────────
     if "test" in results:
-        print("\n  ── Per-Entity-Type Breakdown (Test Set) ──")
+        print("\n  ── Per-Entity-Type Breakdown (Test Set, Strict) ──")
         _print_per_type(results["test"])
+        relaxed = _score_relaxed_split(nlp, test_data)
+        results["test_relaxed"] = relaxed
+        print("\n  ── TEST SET (Relaxed Partial-Overlap) ──")
+        _print_scores("Relaxed Test", relaxed)
+        _print_per_type(relaxed)
     elif "dev" in results:
         print("\n  ── Per-Entity-Type Breakdown (Dev Set) ──")
         _print_per_type(results["dev"])
