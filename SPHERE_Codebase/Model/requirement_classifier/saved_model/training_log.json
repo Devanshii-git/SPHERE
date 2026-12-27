@@ -1,6 +1,6 @@
 {
-    "best_validation_f1": 0.847926267281106,
-    "best_epoch": 3,
+    "best_validation_f1": 0.8385093167701864,
+    "best_epoch": 4,
     "total_epochs": 5,
     "batch_size": 16,
     "learning_rate": 2e-05,

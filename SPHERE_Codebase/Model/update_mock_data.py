@@ -6,6 +6,13 @@ import sys
 csv.field_size_limit(2147483647)
 from inference_pipeline.pipeline import RequirementsEngineeringPipeline
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(os.path.dirname(BASE_DIR))
+CLASSIFIER_DIR = os.path.join(BASE_DIR, "requirement_classifier", "saved_model")
+NER_DIR = os.path.join(BASE_DIR, "ner_model", "output", "model-best")
+CSV_PATH = os.path.join(REPO_ROOT, "Dataset_Sustainability", "SPHERE_10000_Requirements_Dataset.csv")
+OUTPUT_JSON = os.path.join(REPO_ROOT, "Dataset_Sustainability", "mockData.json")
+
 
 def run():
     print("Loading AI Pipeline... (This might take a moment)")
@@ -46,27 +53,37 @@ def run():
     for idx, cluster in enumerate(clusters):
         reqs = []
         for r in cluster["requirements"]:
+            structured = r.get("structured", {})
+            grouped = r.get("grouped", {})
             reqs.append({
                 "sentence": r["sentence"],
                 "priority": r.get("priority", "LOW"),
                 "priority_score": r.get("priority_score", 0),
-                "requirement_type": r.get("type", "Policy"),
-                "priority_reasons": r.get("priority_reasons", [])
+                "requirement_type": structured.get("requirement_type", r.get("type", "General Urban Planning")),
+                "priority_reasons": r.get("priority_reasons", []),
+                "confidence": round(float(r.get("confidence", 0.0)), 4),
+                "entities": {
+                    "stakeholders": structured.get("stakeholders", grouped.get("STAKEHOLDER", [])),
+                    "infrastructures": structured.get("infrastructures", grouped.get("INFRASTRUCTURE", [])),
+                    "metrics": structured.get("metrics", grouped.get("METRIC", [])),
+                },
             })
             
         group = {
             "group_id": f"REQ-GRP-{idx}",
             "group_name": cluster.get("cluster_name", f"Cluster {idx}"),
             "priority": cluster.get("cluster_priority", "LOW"),
-            "summary": cluster.get("cluster_name", "") + " summary.",
+            "summary": cluster.get("cluster_summary", cluster.get("cluster_name", "") + " summary."),
+            "silhouette_score": cluster.get("silhouette_score"),
             "requirements": reqs
         }
         requirement_groups.append(group)
         
     final_data = {
         "metadata": {
-            "total_requirements": len(payload),
-            "total_clusters": len(requirement_groups)
+            "total_requirements": sum(len(g["requirements"]) for g in requirement_groups),
+            "total_clusters": len(requirement_groups),
+            "ner_schema": ["STAKEHOLDER", "INFRASTRUCTURE", "METRIC"],
         },
         "requirement_groups": requirement_groups
     }

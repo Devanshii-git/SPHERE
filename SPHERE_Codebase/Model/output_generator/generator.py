@@ -39,10 +39,11 @@ class OutputGenerator:
         """Save pipeline results as a structured JSON file."""
         document = {
             "metadata": {
-                "title": "Software Requirements Specification",
+                "title": "Civil Infrastructure Requirements Specification (SPHERE)",
                 "generated_at": datetime.now().isoformat(),
                 "total_requirements": sum(len(c["requirements"]) for c in clusters),
                 "total_clusters": len(clusters),
+                "ner_schema": ["STAKEHOLDER", "INFRASTRUCTURE", "METRIC"],
             },
             "requirement_groups": [],
         }
@@ -60,30 +61,24 @@ class OutputGenerator:
 
             for req in cluster["requirements"]:
                 structured = req.get("structured", {})
+                grouped = req.get("grouped", {})
                 req_entry = {
                     "sentence": req["sentence"],
                     "confidence": req.get("confidence", 0),
                     "priority": req.get("priority", "LOW"),
                     "priority_score": req.get("priority_score", 0),
                     "priority_reasons": req.get("priority_reasons", []),
-                    "requirement_type": structured.get("requirement_type", "unknown"),
+                    "requirement_type": structured.get("requirement_type", "General Urban Planning"),
                     "structured": {
-                        "actor": structured.get("actor"),
-                        "action": structured.get("action"),
-                        "feature": structured.get("feature"),
-                        "all_features": structured.get("all_features", []),
-                        "quality_attribute": structured.get("quality_attribute"),
-                        "constraints": structured.get("constraints", []),
-                        "priority_indicator": structured.get("priority_indicator"),
+                        "stakeholders": structured.get("stakeholders", []),
+                        "infrastructures": structured.get("infrastructures", []),
+                        "metrics": structured.get("metrics", []),
                         "canonical_statement": structured.get("structured_statement", ""),
                     },
                     "entities": {
-                        "actors": req.get("grouped", {}).get("ACTOR", []),
-                        "actions": req.get("grouped", {}).get("ACTION", []),
-                        "features": req.get("grouped", {}).get("FEATURE", []),
-                        "quality_attributes": req.get("grouped", {}).get("QUALITY_ATTRIBUTE", []),
-                        "constraints": req.get("grouped", {}).get("CONSTRAINT", []),
-                        "priority_indicators": req.get("grouped", {}).get("PRIORITY_INDICATOR", []),
+                        "stakeholders": structured.get("stakeholders", grouped.get("STAKEHOLDER", [])),
+                        "infrastructures": structured.get("infrastructures", grouped.get("INFRASTRUCTURE", [])),
+                        "metrics": structured.get("metrics", grouped.get("METRIC", [])),
                     },
                 }
                 group["requirements"].append(req_entry)
@@ -120,7 +115,7 @@ class OutputGenerator:
         total_reqs = sum(len(c["requirements"]) for c in clusters)
 
         # Header
-        lines.append("# Software Requirements Specification (SRS)")
+        lines.append("# Civil Infrastructure Requirements Specification (SPHERE)")
         lines.append("")
         lines.append(f"**Generated:** {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
         lines.append(f"**Total Requirements:** {total_reqs}")
@@ -166,29 +161,21 @@ class OutputGenerator:
 
             for i, req in enumerate(cluster["requirements"], 1):
                 structured = req.get("structured", {})
-                req_type = structured.get("requirement_type", "unknown")
-                type_badge = "⚙️ Functional" if req_type == "functional" else "📊 Non-Functional"
-
+                req_type = structured.get("requirement_type", "General Urban Planning")
                 lines.append(f"**{gid}.{i}:** {req['sentence']}")
                 lines.append("")
-                lines.append(f"*Type: {type_badge}*")
+                lines.append(f"*Domain: {req_type}*")
                 lines.append("")
 
                 # Structured breakdown
                 lines.append("| Attribute | Value |")
                 lines.append("|-----------|-------|")
-                if structured.get("actor"):
-                    lines.append(f"| **Actor** | {structured['actor']} |")
-                if structured.get("action"):
-                    lines.append(f"| **Action** | {structured['action']} |")
-                if structured.get("feature"):
-                    lines.append(f"| **Feature** | {structured['feature']} |")
-                if structured.get("quality_attribute"):
-                    lines.append(f"| **Quality** | {structured['quality_attribute']} |")
-                for c in structured.get("constraints", []):
-                    lines.append(f"| **Constraint** | {c} |")
-                if structured.get("priority_indicator"):
-                    lines.append(f"| **Priority Indicator** | {structured['priority_indicator']} |")
+                if structured.get("stakeholders"):
+                    lines.append(f"| **Stakeholders** | {', '.join(structured['stakeholders'])} |")
+                if structured.get("infrastructures"):
+                    lines.append(f"| **Infrastructure** | {', '.join(structured['infrastructures'])} |")
+                if structured.get("metrics"):
+                    lines.append(f"| **Metrics** | {', '.join(structured['metrics'])} |")
                 lines.append("")
 
                 # Canonical form
@@ -267,18 +254,14 @@ class OutputGenerator:
 
                 print(f"{prefix}")
                 print(f"{prefix}  {gid}.{i}: {req['sentence']}")
-                print(f"{prefix}    Type: {req_type}")
+                print(f"{prefix}    Domain: {req_type}")
 
-                if structured.get("actor"):
-                    print(f"{prefix}    Actor      : {structured['actor']}")
-                if structured.get("action"):
-                    print(f"{prefix}    Action     : {structured['action']}")
-                if structured.get("feature"):
-                    print(f"{prefix}    Feature    : {structured['feature']}")
-                if structured.get("quality_attribute"):
-                    print(f"{prefix}    Quality    : {structured['quality_attribute']}")
-                for c in structured.get("constraints", []):
-                    print(f"{prefix}    Constraint : {c}")
+                if structured.get("stakeholders"):
+                    print(f"{prefix}    Stakeholders   : {', '.join(structured['stakeholders'])}")
+                if structured.get("infrastructures"):
+                    print(f"{prefix}    Infrastructure : {', '.join(structured['infrastructures'])}")
+                if structured.get("metrics"):
+                    print(f"{prefix}    Metrics        : {', '.join(structured['metrics'])}")
 
                 req_pri = req.get("priority", "LOW")
                 score = req.get("priority_score", 0)
