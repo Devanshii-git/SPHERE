@@ -10,8 +10,18 @@ Uses T5-small (default) or BART for abstractive summarization.
 """
 
 from typing import Any
+import re
 
 from transformers import pipeline as hf_pipeline
+
+_GEO_DRIFT_PATTERN = re.compile(
+    r"(?<!\w)(u\.s\.a\.|u\.s\.|united\s+states|usa|u\.k\.|united\s+kingdom|china|india|canada|australia|russia|japan)(?!\w)",
+    re.IGNORECASE,
+)
+_EU_SOURCE_PATTERN = re.compile(
+    r"(?<!\w)(european\s+union|europe|eu|member\s+states)(?!\w)",
+    re.IGNORECASE,
+)
 
 
 AVAILABLE_MODELS = {
@@ -112,6 +122,49 @@ class RequirementSummarizer:
         )
 
         summary = result[0]["summary_text"].strip()
+        return self._verify_and_repair_summary(summary, sentences)
+
+    @staticmethod
+    def _verify_and_repair_summary(summary: str, source_sentences: list[str]) -> str:
+        """
+        Reject or ground hallucinated geographic entities introduced by compact
+        abstractive summarizers (e.g., T5-small drifting 'European Union' -> 'the u.s.').
+        """
+        if not summary:
+            return source_sentences[0] if source_sentences else ""
+
+        src_text = " ".join(source_sentences)
+        src_lower = src_text.lower()
+
+        for m in _GEO_DRIFT_PATTERN.finditer(summary):
+            term = m.group(0).lower()
+            grounded = term in src_lower
+            if term in {"u.s.", "u.s.a.", "usa", "united states"} and any(
+                k in src_lower for k in ("u.s.", "u.s.a.", "usa", "united states")
+            ):
+                grounded = True
+            elif term in {"u.k.", "united kingdom"} and any(
+                k in src_lower for k in ("u.k.", "united kingdom", "britain")
+            ):
+                grounded = True
+
+            if not grounded:
+                # Replace ungrounded US drift with EU when EU/Europe is in the source
+                if term in {"u.s.", "u.s.a.", "usa", "united states"} and _EU_SOURCE_PATTERN.search(src_text):
+                    if "the " + m.group(0).lower() in summary.lower():
+                        repaired = re.sub(r"\bthe\s+" + re.escape(m.group(0)), "the EU", summary, flags=re.IGNORECASE)
+                    else:
+                        repaired = re.sub(re.escape(m.group(0)), "the EU", summary, flags=re.IGNORECASE)
+                    if not _GEO_DRIFT_PATTERN.search(repaired):
+                        return repaired
+                # Grounded extractive fallback: pick representative concise source sentence
+                best = min(
+                    (s.strip() for s in source_sentences if s.strip()),
+                    key=lambda s: abs(len(s.split()) - 28),
+                    default=summary,
+                )
+                return best
+
         return summary
 
     def summarize_clusters(

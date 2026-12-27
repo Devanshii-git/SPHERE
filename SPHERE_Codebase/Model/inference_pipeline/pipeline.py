@@ -204,6 +204,15 @@ class RequirementsEngineeringPipeline:
             print("  No requirements detected. Pipeline complete.")
             return []
 
+        # Refine General Urban Planning fallback domains via SBERT centroids (0 extra VRAM)
+        refined_domains = RequirementStructurer.refine_domains_semantic(
+            [r["sentence"] for r in requirements],
+            [r["structured"]["requirement_type"] for r in requirements],
+            embedder=getattr(self.clusterer, "embedder", None),
+        )
+        for req, dom in zip(requirements, refined_domains):
+            req["structured"]["requirement_type"] = dom
+
         # --- Phase 5: Clustering -------------------------------------------
         print("\n> Phase 5: Clustering similar requirements (Agglomerative) ...")
         clusters = self.clusterer.cluster(requirements)

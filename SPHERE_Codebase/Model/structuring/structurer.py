@@ -42,20 +42,59 @@ class RequirementStructurer:
     @staticmethod
     def _classify_civil_type(sentence: str, infrastructures: list[str], metrics: list[str]) -> str:
         """
-        Categorize the requirement into Environmental, Sustainability, Public Health, etc.
+        Categorize the requirement across five civil & environmental domains
+        using boundary-aware civil taxonomy triggers and dominant signal scoring.
         """
         text = (sentence + " " + " ".join(infrastructures) + " " + " ".join(metrics)).lower()
-        
-        if any(w in text for w in ["carbon", "emission", "pollution", "air", "water", "environment", "tree", "forest", "nature"]):
-            return "Environmental"
-        elif any(w in text for w in ["sustainable", "renewable", "solar", "green", "energy", "efficiency", "recycle", "waste"]):
-            return "Sustainability"
-        elif any(w in text for w in ["health", "safety", "hospital", "clinic", "disease", "purity", "sanitation", "hazard"]):
-            return "Public Health"
-        elif any(w in text for w in ["transit", "traffic", "highway", "road", "train", "bus", "transport", "congestion"]):
-            return "Transportation & Mobility"
-        else:
+
+        domain_patterns = {
+            "Environmental": (
+                r"\b(carbon|emissions?|co2|ghg|greenhouse\s+gas|pollut\w*|air\s+quality|"
+                r"water\w*|wastewater|sewage|flood\w*|river\w*|marine|ocean\w*|ecosystem\w*|"
+                r"biodiversity|pollinator\w*|wildlife|habitat\w*|soil\w*|forest\w*|nature|"
+                r"climate|microplastic\w*|nitrate\w*|phosphate\w*|ecological)\b"
+            ),
+            "Sustainability": (
+                r"\b(sustainab\w*|renewable\w*|solar|wind\s+(?:power|energy)|green\s+(?:deal|transition|energy|hydrogen)|"
+                r"energy\s+efficiency|energy\s+saving\w*|electricity|power\s+grid|recycl\w*|circular\s+economy|"
+                r"waste\s+(?:management|reduction|treatment)|packaging|hydrogen|decarboni\w*|"
+                r"zero[- ]carbon|net[- ]zero|end[- ]of[- ]life|ecodesign|repairab\w*|sdg)\b"
+            ),
+            "Public Health": (
+                r"\b(health\w*|safety|hospital\w*|clinic\w*|patient\w*|disease\w*|death\w*|fatal\w*|"
+                r"danger\w*|endanger\w*|complication\w*|medical|medicine\w*|clinical|endocrine|edcs?|"
+                r"biocid\w*|pesticid\w*|toxic\w*|chemical\w*|contaminant\w*|carcinogen\w*|"
+                r"sanitation|hygiene|hazard\w*|antimicrobial|food\s+safety|human\s+exposure)\b"
+            ),
+            "Transportation & Mobility": (
+                r"\b(transit|traffic|highway\w*|roads?|rail\w*|trains?|bus(?:es)?|coach(?:es)?|"
+                r"transport\w*|congestion|airport\w*|aviation|airline\w*|flight\w*|passenger\w*|"
+                r"maritime|ports?|seaport\w*|vessel\w*|shipping|freight|wagon\w*|vehicle\w*|"
+                r"toll\w*|mobility|commuter\w*|charging\s+(?:station|point|infrastructure)|rde)\b"
+            ),
+        }
+
+        scores: dict[str, int] = {}
+        for domain, pat in domain_patterns.items():
+            hits = re.findall(pat, text)
+            if hits:
+                scores[domain] = len(hits)
+
+        if not scores:
             return "General Urban Planning"
+
+        # Deterministic tie-break order preserves civil priority specificity
+        priority_order = [
+            "Public Health",
+            "Transportation & Mobility",
+            "Environmental",
+            "Sustainability",
+        ]
+        best_score = max(scores.values())
+        for domain in priority_order:
+            if scores.get(domain) == best_score:
+                return domain
+        return "General Urban Planning"
 
     @staticmethod
     def _cleanup_spans(spans: list[str]) -> list[str]:
@@ -115,3 +154,68 @@ class RequirementStructurer:
         if not statement.endswith("."):
             statement += "."
         return statement
+
+    @staticmethod
+    def refine_domains_semantic(
+        sentences: list[str],
+        current_domains: list[str],
+        embedder: Any = None,
+        min_sim: float = 0.22,
+        margin: float = 0.02,
+    ) -> list[str]:
+        """
+        Use SBERT semantic prototypes on remaining General Urban Planning (DOM-01)
+        items so domain routing goes beyond exact keyword triggers without extra VRAM.
+        """
+        fallback_indices = [
+            i for i, d in enumerate(current_domains) if d == "General Urban Planning"
+        ]
+        if not fallback_indices:
+            return list(current_domains)
+
+        if embedder is None:
+            from clustering.embeddings import SentenceEmbedder
+            embedder = SentenceEmbedder()
+
+        import numpy as np
+
+        prototypes = {
+            "General Urban Planning": (
+                "General municipal administration, financial market regulation, company compliance, "
+                "reporting obligations, legal definitions, cross-sector governance, and procedural timelines."
+            ),
+            "Environmental": (
+                "Environmental conservation, rivers, flood risk, water quality, biodiversity loss, "
+                "pollinators, soil protection, forestry, marine habitats, air pollution, and climate action."
+            ),
+            "Public Health": (
+                "Human health safety, hospitals, clinical safety, toxic chemicals, pesticides, "
+                "endocrine disruptors, food contamination, sanitation, and public hazard prevention."
+            ),
+            "Transportation & Mobility": (
+                "Railways, roads, highways, bridges, airports, airlines, public transit buses, "
+                "freight logistics, ports, maritime shipping, vehicles, and passenger mobility."
+            ),
+            "Sustainability": (
+                "Renewable solar and wind energy, electricity grid efficiency, circular economy, "
+                "plastic recycling, waste reduction, clean hydrogen, and long-term resource sustainability."
+            ),
+        }
+
+        proto_labels = list(prototypes.keys())
+        proto_embs = embedder.encode([prototypes[k] for k in proto_labels])
+        proto_embs = proto_embs / np.maximum(np.linalg.norm(proto_embs, axis=1, keepdims=True), 1e-12)
+
+        sub_sents = [sentences[i] for i in fallback_indices]
+        sub_embs = embedder.encode(sub_sents)
+        sub_embs = sub_embs / np.maximum(np.linalg.norm(sub_embs, axis=1, keepdims=True), 1e-12)
+
+        sims = sub_embs @ proto_embs.T
+        updated = list(current_domains)
+        gen_idx = 0
+        for row_idx, orig_idx in enumerate(fallback_indices):
+            row_scores = sims[row_idx]
+            best_idx = int(np.argmax(row_scores))
+            if best_idx != gen_idx and row_scores[best_idx] >= min_sim and (row_scores[best_idx] - row_scores[gen_idx]) >= margin:
+                updated[orig_idx] = proto_labels[best_idx]
+        return updated

@@ -42,20 +42,58 @@ class RequirementStructurer:
     @staticmethod
     def _classify_civil_type(sentence: str, infrastructures: list[str], metrics: list[str]) -> str:
         """
-        Categorize the requirement into Environmental, Sustainability, Public Health, etc.
+        Categorize the requirement across five civil & environmental domains
+        using boundary-aware civil taxonomy triggers and dominant signal scoring.
         """
         text = (sentence + " " + " ".join(infrastructures) + " " + " ".join(metrics)).lower()
-        
-        if any(w in text for w in ["carbon", "emission", "pollution", "air", "water", "environment", "tree", "forest", "nature"]):
-            return "Environmental"
-        elif any(w in text for w in ["sustainable", "renewable", "solar", "green", "energy", "efficiency", "recycle", "waste"]):
-            return "Sustainability"
-        elif any(w in text for w in ["health", "safety", "hospital", "clinic", "disease", "purity", "sanitation", "hazard"]):
-            return "Public Health"
-        elif any(w in text for w in ["transit", "traffic", "highway", "road", "train", "bus", "transport", "congestion"]):
-            return "Transportation & Mobility"
-        else:
+
+        domain_patterns = {
+            "Environmental": (
+                r"\b(carbon|emissions?|co2|ghg|greenhouse\s+gas|pollut\w*|air\s+quality|"
+                r"water\w*|wastewater|sewage|flood\w*|river\w*|marine|ocean\w*|ecosystem\w*|"
+                r"biodiversity|pollinator\w*|wildlife|habitat\w*|soil\w*|forest\w*|nature|"
+                r"climate|microplastic\w*|nitrate\w*|phosphate\w*|ecological)\b"
+            ),
+            "Sustainability": (
+                r"\b(sustainab\w*|renewable\w*|solar|wind\s+(?:power|energy)|green\s+(?:deal|transition|energy|hydrogen)|"
+                r"energy\s+efficiency|energy\s+saving\w*|electricity|power\s+grid|recycl\w*|circular\s+economy|"
+                r"waste\s+(?:management|reduction|treatment)|packaging|hydrogen|decarboni\w*|"
+                r"zero[- ]carbon|net[- ]zero|end[- ]of[- ]life|ecodesign|repairab\w*|sdg)\b"
+            ),
+            "Public Health": (
+                r"\b(health\w*|safety|hospital\w*|clinic\w*|patient\w*|disease\w*|death\w*|fatal\w*|"
+                r"danger\w*|endanger\w*|complication\w*|medical|medicine\w*|clinical|endocrine|edcs?|"
+                r"biocid\w*|pesticid\w*|toxic\w*|chemical\w*|contaminant\w*|carcinogen\w*|"
+                r"sanitation|hygiene|hazard\w*|antimicrobial|food\s+safety|human\s+exposure)\b"
+            ),
+            "Transportation & Mobility": (
+                r"\b(transit|traffic|highway\w*|roads?|rail\w*|trains?|bus(?:es)?|coach(?:es)?|"
+                r"transport\w*|congestion|airport\w*|aviation|airline\w*|flight\w*|passenger\w*|"
+                r"maritime|ports?|seaport\w*|vessel\w*|shipping|freight|wagon\w*|vehicle\w*|"
+                r"toll\w*|mobility|commuter\w*|charging\s+(?:station|point|infrastructure)|rde)\b"
+            ),
+        }
+
+        scores: dict[str, int] = {}
+        for domain, pat in domain_patterns.items():
+            hits = re.findall(pat, text)
+            if hits:
+                scores[domain] = len(hits)
+
+        if not scores:
             return "General Urban Planning"
+
+        priority_order = [
+            "Public Health",
+            "Transportation & Mobility",
+            "Environmental",
+            "Sustainability",
+        ]
+        best_score = max(scores.values())
+        for domain in priority_order:
+            if scores.get(domain) == best_score:
+                return domain
+        return "General Urban Planning"
 
     @staticmethod
     def _cleanup_spans(spans: list[str]) -> list[str]:
