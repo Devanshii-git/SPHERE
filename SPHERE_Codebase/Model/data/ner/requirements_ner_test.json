@@ -1162,6 +1162,16 @@
                     "STAKEHOLDER"
                 ],
                 [
+                    53,
+                    56,
+                    "METRIC"
+                ],
+                [
+                    89,
+                    92,
+                    "METRIC"
+                ],
+                [
                     132,
                     146,
                     "STAKEHOLDER"
@@ -1727,6 +1737,11 @@
                     36,
                     58,
                     "STAKEHOLDER"
+                ],
+                [
+                    89,
+                    100,
+                    "METRIC"
                 ],
                 [
                     101,
