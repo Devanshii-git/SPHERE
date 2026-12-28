@@ -340,15 +340,15 @@ mvnw.cmd spring-boot:run                     # HTTPS REST API on https://localho
 
 [14] V. Sanh, L. Debut, J. Chaumond, and T. Wolf, "DistilBERT, a distilled version of BERT: smaller, faster, cheaper and lighter," in *Proc. NeurIPS Workshop on Energy Efficient Machine Learning and Cognitive Computing*, Vancouver, Canada, 2019. DOI: [`10.48550/arXiv.1910.01108`](https://doi.org/10.48550/arXiv.1910.01108)
 
-[15] N. Reimers and I. Gurevych, "Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks," in *Proc. EMNLP-IJCNLP*, Hong Kong, 2019, pp. 3982–3992. DOI: [`10.18653/v1/D19-1410`](https://doi.org/10.18653/v1/D19-1410)
+[15] N. Reimers and I. Gurevych, "Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks," in *Proc. EMNLP-IJCNLP*, Hong Kong, 2019, pp. 3980–3990. DOI: [`10.18653/v1/D19-1410`](https://doi.org/10.18653/v1/D19-1410)
 
 [16] R. J. G. B. Campello, D. Moulavi, and J. Sander, "Density-Based Clustering Based on Hierarchical Density Estimates," in *Proc. PAKDD*, Gold Coast, Australia, 2013, pp. 160–172. DOI: [`10.1007/978-3-642-37456-2_14`](https://doi.org/10.1007/978-3-642-37456-2_14)
 
 [17] Z. S. H. Abad, O. Karras, P. Ghazi, M. Glinz, G. Ruhe, and K. Schneider, "What Works Better? A Study of Classifying Requirements," in *Proc. 25th IEEE International Requirements Engineering Conference (RE)*, Lisbon, Portugal, 2017, pp. 496–501. DOI: [`10.1109/RE.2017.36`](https://doi.org/10.1109/RE.2017.36)
 
-[18] F. Murtagh and P. Legendre, "Ward's Hierarchical Clustering Method: Clustering Criterion and Agglomerative Algorithm," *Journal of Classification*, vol. 31, no. 3, pp. 274–295, 2014. DOI: [`10.1007/s00357-014-9161-z`](https://doi.org/10.1007/s00357-014-9161-z)
+[18] F. Murtagh and P. Legendre, "Ward's Hierarchical Agglomerative Clustering Method: Which Algorithms Implement Ward's Criterion?" *Journal of Classification*, vol. 31, no. 3, pp. 274–295, 2014. DOI: [`10.1007/s00357-014-9161-z`](https://doi.org/10.1007/s00357-014-9161-z)
 
-[19] M. Honnibal and I. Montani, "spaCy 2: Natural language understanding with Bloom embeddings, convolutional neural networks and incremental parsing," Explosion AI, 2017. DOI: [`10.5281/zenodo.1212303`](https://doi.org/10.5281/zenodo.1212303)
+[19] I. Montani, M. Honnibal, S. Van Landeghem, and A. Boyd, "explosion/spaCy: Industrial-strength Natural Language Processing in Python," Zenodo, Software Concept Archive, DOI: [`10.5281/zenodo.1212303`](https://doi.org/10.5281/zenodo.1212303)
 
 ---
 
